@@ -140,6 +140,7 @@ class ResourceGovernor:
             "ram_available_bytes": available,
             "memory_probe": memory_source,
             "disk": disk_data,
+            "disk_free_bytes": disk_data["free_bytes"],
             "active_workload_count": active,
             "active_workloads": workloads,
         }
@@ -156,6 +157,9 @@ class ResourceGovernor:
             return False, "workload_concurrency_limit"
         loads = state["cpu_load"].get("load_average")
         if loads and loads[0] > max(2.0, state["cpu_count"] * 1.5):
+            return False, "high_cpu_load"
+        cpu_percent = state["cpu_load"].get("cpu_percent")
+        if isinstance(cpu_percent, (int, float)) and cpu_percent >= 95:
             return False, "high_cpu_load"
         return True, "resources_available"
 
