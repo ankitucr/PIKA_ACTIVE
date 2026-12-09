@@ -53,6 +53,34 @@ def _text(value: Any, *, field: str, maximum: int = MAX_TEXT_LENGTH) -> str:
 class NativeReasoningEngine:
     """Deterministic, bounded forward chaining over explicit three-part facts."""
 
+    def __init__(self, uncertainty_ledger=None) -> None:
+        self.uncertainty_ledger = uncertainty_ledger
+
+    def _record_uncertainty(self, records, contradictions) -> None:
+        ledger = self.uncertainty_ledger
+        if ledger is None:
+            return
+        for item in records:
+            if item.get("kind") != "OBSERVED_INPUT":
+                continue
+            ledger.record_belief({
+                "belief_id": item.get("id"),
+                "claim": {
+                    "subject": item.get("subject"),
+                    "predicate": item.get("predicate"),
+                    "object": item.get("object"),
+                    "polarity": item.get("polarity"),
+                },
+                "status": "UNVERIFIED_BELIEF",
+                "provenance": item.get("provenance", []),
+            })
+        for item in contradictions:
+            ledger.record_contradiction(
+                f"{item.get('subject')} {item.get('predicate')} {item.get('object')} = positive",
+                f"{item.get('subject')} {item.get('predicate')} {item.get('object')} = negative",
+                {"reasoning_contradiction_id": item.get("id"), "trust": item.get("trust")},
+            )
+
     def reason(
         self,
         facts: Any = None,
@@ -66,7 +94,9 @@ class NativeReasoningEngine:
         # Symbolic requests are delegated without conflating the two engines.
         if question is not None:
             from core.native_symbolic_reasoning import NativeReasoningEngine as SymbolicReasoningEngine
-            return SymbolicReasoningEngine().reason(
+            return SymbolicReasoningEngine(
+                uncertainty_ledger=self.uncertainty_ledger
+            ).reason(
                 question=question,
                 facts=[] if facts is None else facts,
                 rules=rules,
@@ -339,7 +369,7 @@ class NativeReasoningEngine:
             }
         )
 
-        return {
+        result = {
             "success": True,
             "mode": "native_symbolic_forward_chaining",
             "memory_admission": "BLOCKED_UNVERIFIED_HYPOTHESES",
@@ -383,6 +413,8 @@ class NativeReasoningEngine:
                 "No facts or conclusions are persisted to PIKA memory by this operation.",
             ],
         }
+        self._record_uncertainty(ordered_records, contradictions)
+        return result
 
 
     @staticmethod
