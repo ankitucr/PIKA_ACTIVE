@@ -62,6 +62,8 @@ def _print_status(runtime: PIKALiveRuntime) -> None:
     print("Capability map:", data.get("capability_map"))
     print("Uncertainty:", data.get("uncertainty"))
     print("Resource governor:", data.get("resource_governor"))
+    print("Synthesis mode:", runtime.verified_patch_pipeline.synthesis_mode)
+    print("External AI bypassed:", runtime.verified_patch_pipeline.external_ai_bypassed)
     print("Ledger valid:", data.get("ledger", {}).get("valid"))
     print("Python files inventoried:", data.get("python_file_count"))
     from core.native_cognition import NativeCognitionEngine
@@ -101,7 +103,9 @@ PIKA LIVE COMMANDS
   /help                          Show this help
   /status                        Brain, memory, ledger and safety status
   /pc                            Read-only PC body and Docker sandbox status
-  /evolve                        Run observe -> reflect -> plan now
+  /evolve                        Run observe -> reflect -> native TDD synthesis loop
+  /approve <candidate_id>        Bind review to exact Phase 60 evidence hashes
+  /dashboard                     Show persisted verified evolution and fitness history
   /self-analyze                  Analyze PIKA source and build improvement queue
   /learn <owner/repo>            Learn source structure from a GitHub repository
   /knowledge <terms>             Search the native code-knowledge index
@@ -167,6 +171,14 @@ async def _handle_command(runtime: PIKALiveRuntime, line: str) -> bool:
     elif command == "/pc":
         from core.host.pc_body import PCBodyRuntime
         _dump(PCBodyRuntime(runtime.root).status(), limit=10000)
+    elif command == "/approve":
+        if len(parts) != 2:
+            print("Usage: /approve <candidate_id>")
+        else:
+            result = await asyncio.to_thread(runtime.handle_approval, parts[1])
+            _dump(result, limit=12000)
+    elif command == "/dashboard":
+        _dump(runtime.dashboard_report(), limit=16000)
     elif command == "/evolve":
         print("[PIKA] Running evolution cycle...")
         result = await asyncio.to_thread(runtime.evolve)
@@ -181,8 +193,12 @@ async def _handle_command(runtime: PIKALiveRuntime, line: str) -> bool:
             "resource_governor": result.get("resource_governor"),
             "resource_throttle": result.get("resource_throttle"),
             "verified_self_improvement": result.get("verified_self_improvement"),
+            "verified_patch_pipeline": result.get("verified_patch_pipeline"),
+            "evolution_dashboard": result.get("evolution_dashboard"),
+            "synthesis_mode": runtime.verified_patch_pipeline.synthesis_mode,
+            "external_ai_bypassed": runtime.verified_patch_pipeline.external_ai_bypassed,
             "capability_pipeline": result.get("capability_pipeline"),
-        }, limit=16000)
+        }, limit=20000)
     # PIKA_VERIFIED_SELF_IMPROVEMENT_V1
     elif command == "/self-improve":
         from core.verified_self_improvement import VerifiedSelfImprovement
