@@ -143,6 +143,9 @@ jobs:
             tests/test_phase42_consolidation.py \
             tests/test_native_phase42_routes.py
 
+      - name: Run Phase 59 self-model and homeostasis contracts
+        run: python -m pytest -q tests/test_self_awareness_runtime.py tests/test_uncertainty_ledger.py tests/test_resource_governor.py tests/test_phase36_6_self_awareness.py tests/test_native_reasoning.py tests/test_native_symbolic_reasoning.py tests/test_evolution_meta_learning.py tests/test_live_runtime.py
+
       - name: Run broad first-party test suite (excluding live-provider scripts)
         run: |
           python -m pytest -q tests \
