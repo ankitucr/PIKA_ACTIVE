@@ -7,7 +7,7 @@ from pathlib import PurePosixPath
 from typing import Any
 
 
-_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\\Z")
+_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*$")
 _EXPECTED_EXCEPTIONS = frozenset({
     "TypeError", "ValueError", "TimeoutError", "ConnectionError",
     "OSError", "KeyboardInterrupt", "AssertionError",
@@ -85,71 +85,64 @@ def build_reproduction_test(request: dict[str, Any]) -> dict[str, Any]:
         symbol = request.get("symbol") or finding.get("symbol")
         function, argument = _none_identity_spec(source, symbol if isinstance(symbol, str) else None)
         test_body = (
-            "class _AdversarialEquality:\\n"
-            "    def __eq__(self, other):\\n"
-            "        return True\\n\\n"
-            f"def test_{function}_uses_identity_for_none():\\n"
-            f"    from {module} import {function}\\n"
-            "    value = _AdversarialEquality()\\n"
-            f"    assert {function}(value) is False  # argument: {argument}\\n"
+            "class _AdversarialEquality:\n"
+            "    def __eq__(self, other):\n"
+            "        return True\n\n"
+            f"def test_{function}_uses_identity_for_none():\n"
+            f"    from {module} import {function}\n"
+            "    value = _AdversarialEquality()\n"
+            f"    assert {function}(value) is False  # argument: {argument}\n"
         )
     else:
         function = spec.get("function")
         if not isinstance(function, str) or not _NAME.fullmatch(function):
             raise ValueError("test_spec.function must be a Python identifier")
-        spec_module = spec.get("module", module)
-        if spec_module != module:
+        if spec.get("module", module) != module:
             raise ValueError("test_spec.module must match the target module")
         expected_exception = spec.get("expected_exception")
+        args = spec.get("args", [])
+        kwargs = spec.get("kwargs", {})
+        if not isinstance(args, list) or not isinstance(kwargs, dict):
+            raise ValueError("test_spec args/kwargs must be JSON array/object")
         if expected_exception is not None:
             if expected_exception not in _EXPECTED_EXCEPTIONS:
                 raise ValueError("test_spec.expected_exception is not in the allow-list")
-            args = spec.get("args", [])
-            kwargs = spec.get("kwargs", {})
-            if not isinstance(args, list) or not isinstance(kwargs, dict):
-                raise ValueError("test_spec args/kwargs must be JSON array/object")
             test_body = (
-                "import pytest\\n\\n"
-                f"def test_{function}_raises_expected_exception():\\n"
-                f"    from {module} import {function}\\n"
-                f"    with pytest.raises({expected_exception}):\\n"
-                f"        {function}(*{_python_literal(args)}, **{_python_literal(kwargs)})\\n"
+                "import pytest\n\n"
+                f"def test_{function}_raises_expected_exception():\n"
+                f"    from {module} import {function}\n"
+                f"    with pytest.raises({expected_exception}):\n"
+                f"        {function}(*{_python_literal(args)}, **{_python_literal(kwargs)})\n"
             )
         elif isinstance(spec.get("calls"), list):
             calls = spec["calls"]
             if not calls or len(calls) > 20 or any(not isinstance(item, dict) for item in calls):
                 raise ValueError("test_spec.calls must contain 1 to 20 call records")
-            statements = []
+            call_lines = []
             for item in calls:
-                args = item.get("args", [])
-                kwargs = item.get("kwargs", {})
-                if not isinstance(args, list) or not isinstance(kwargs, dict):
+                call_args = item.get("args", [])
+                call_kwargs = item.get("kwargs", {})
+                if not isinstance(call_args, list) or not isinstance(call_kwargs, dict):
                     raise ValueError("call args/kwargs must be JSON array/object")
-                statements.append(f"        {function}(*{_python_literal(args)}, **{_python_literal(kwargs)})")
-            expected = _python_literal(spec.get("expected"))
+                call_lines.append(
+                    f"    actual.append({function}(*{_python_literal(call_args)}, **{_python_literal(call_kwargs)}))"
+                )
             test_body = (
-                f"def test_{function}_reproduces_sequence_contract():\\n"
-                f"    from {module} import {function}\\n"
-                "    actual = []\\n"
-                "    def invoke_calls():\\n"
-                + "\\n".join(statements).replace(f"        {function}(", f"        actual.append({function}(", 1)
-                + ")\\n"
-                + f"    assert actual == {expected}\\n"
+                f"def test_{function}_reproduces_sequence_contract():\n"
+                f"    from {module} import {function}\n"
+                "    actual = []\n"
+                + "\n".join(call_lines) + "\n"
+                + f"    assert actual == {_python_literal(spec.get('expected'))}\n"
             )
         else:
-            args = spec.get("args", [])
-            kwargs = spec.get("kwargs", {})
-            if not isinstance(args, list) or not isinstance(kwargs, dict):
-                raise ValueError("test_spec args/kwargs must be JSON array/object")
-            rendered_expected = _python_literal(spec.get("expected"))
             test_body = (
-                f"def test_{function}_reproduces_expected_behavior():\\n"
-                f"    from {module} import {function}\\n"
-                f"    actual = {function}(*{_python_literal(args)}, **{_python_literal(kwargs)})\\n"
-                f"    assert actual == {rendered_expected}\\n"
+                f"def test_{function}_reproduces_expected_behavior():\n"
+                f"    from {module} import {function}\n"
+                f"    actual = {function}(*{_python_literal(args)}, **{_python_literal(kwargs)})\n"
+                f"    assert actual == {_python_literal(spec.get('expected'))}\n"
             )
 
-    test_source = "from __future__ import annotations\\n\\n" + test_body
+    test_source = "from __future__ import annotations\n\n" + test_body
     ast.parse(test_source)
     digest = hashlib.sha256(test_source.encode("utf-8")).hexdigest()
     return {
