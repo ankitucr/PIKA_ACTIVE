@@ -106,6 +106,7 @@ PIKA LIVE COMMANDS
   /pc sandbox.tests --sources a.py,b.py --tests tests/test_x.py --acknowledge-untrusted-sandbox
                                  Run explicit tests locally; result remains UNVERIFIED_LOCAL
   /evolve                        Run observe -> reflect -> plan now
+  /attestor-verify               Verify the configured global attestor deployment
   /self-analyze                  Analyze PIKA source and build improvement queue
   /learn <owner/repo>            Learn source structure from a GitHub repository
   /knowledge <terms>             Search the native code-knowledge index
@@ -234,6 +235,9 @@ async def _handle_command(runtime: PIKALiveRuntime, line: str) -> bool:
             "payload": payload,
         })
         _dump(response, limit=12000)
+    elif command == "/attestor-verify":
+        result = await asyncio.to_thread(runtime.verify_attestor_deployment)
+        _dump(result, limit=12000)
     elif command == "/evolve":
         print("[PIKA] Running evolution cycle...")
         result = await asyncio.to_thread(runtime.evolve)
