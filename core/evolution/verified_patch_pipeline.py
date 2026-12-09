@@ -600,8 +600,6 @@ class VerifiedPatchPipeline:
                     "generation_mode": "phase60_verified_patch_pipeline",
                     "diagnostic_classification": str(candidate.get("rule_id", "unknown"))[:160],
                     "synthesis_mode": self.synthesis_mode,
-                    "external_ai_bypassed": self.external_ai_bypassed,
-                    "uncertainty_context": candidate.get("uncertainty_context", {}),
                 },
             )
             metadata_path = self.engine.candidates / staged["candidate_id"] / "candidate.json"
