@@ -55,15 +55,6 @@ class BodyTaskRouter:
         started = time.time()
         if not isinstance(task, dict):
             return self._reject("task_not_object", started)
-        try:
-            encoded = json.dumps(
-                task, ensure_ascii=False, sort_keys=True, allow_nan=False
-            ).encode("utf-8")
-        except (TypeError, ValueError, RecursionError):
-            return self._reject("task_not_json_serializable", started)
-        if len(encoded) > self.MAX_TASK_BYTES:
-            return self._reject("task_size_limit", started)
-
         task_id = task.get("task_id")
         action_value = task.get("action")
         payload = task.get("payload", {})
@@ -74,6 +65,15 @@ class BodyTaskRouter:
             action = self._validate_action(action_value)
         except ValueError as exc:
             return self._reject(str(exc), started, task_id)
+
+        try:
+            encoded = json.dumps(
+                task, ensure_ascii=False, sort_keys=True, allow_nan=False
+            ).encode("utf-8")
+        except (TypeError, ValueError, RecursionError):
+            return self._reject("task_not_json_serializable", started, task_id)
+        if len(encoded) > self.MAX_TASK_BYTES:
+            return self._reject("task_size_limit", started, task_id)
 
         if not isinstance(payload, dict):
             return self._reject("payload_not_object", started, task_id)
