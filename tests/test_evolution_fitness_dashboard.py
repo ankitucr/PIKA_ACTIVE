@@ -58,6 +58,8 @@ def test_dashboard_counts_only_result_attested_fitness_wins(tmp_path):
     )
     report = dashboard.build()
     assert report["candidate_count"] == 2
+    assert report["synthesis_mode"] == "native"
+    assert report["external_ai_bypassed"] is True
     assert report["verified_improvements"] == []
     assert report["regressions_blocked"] == ["c" * 64]
     assert report["local_only_candidates"] == ["a" * 64, "c" * 64]
