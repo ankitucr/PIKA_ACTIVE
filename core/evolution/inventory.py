@@ -27,7 +27,7 @@ def resources(root:Path, governor=None):
  d=shutil.disk_usage(root)
  report = {"schema":"pika.resource_snapshot.v1","platform":platform.platform(),
  "cpu_count":os.cpu_count(),"disk_total_bytes":d.total,"disk_used_bytes":d.used,
- "disk_free_bytes":d.free,"memory_note":"Portable RAM availability is not asserted."}
+ "disk_free_bytes":d.free,"memory_note":"ResourceGovernor probes real available RAM where supported; see resource_governor."}
  if governor is not None:
   report["resource_governor"] = governor.snapshot()
  else:
