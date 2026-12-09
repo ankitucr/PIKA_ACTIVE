@@ -94,7 +94,7 @@ def test_sandbox_acknowledgement_is_mandatory_and_local_results_stay_untrusted(t
     payload = {"source_paths": ["core/example.py"], "test_paths": ["tests/test_example.py"]}
 
     blocked = router.dispatch(_task("sandbox.tests", payload))
-    assert blocked["accepted"] is True
+    assert blocked["accepted"] is False
     assert blocked["result"]["stage"] == "explicit_acknowledgement_required"
     assert blocked["result"]["trust"] == "UNVERIFIED_LOCAL"
     assert body.calls == []
