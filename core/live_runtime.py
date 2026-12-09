@@ -559,10 +559,7 @@ class PIKALiveRuntime:
             "external_llm": False,
             "model_api": False,
             "attestor_trust": self.attestor_status(),
-            "self_awareness": (
-                self.self_awareness._last_refresh
-                or self.self_awareness.engine.status()
-            ),
+            "self_awareness": self.self_awareness.status(),
             "capability_map": self.self_awareness.capability_map(),
             "uncertainty": self.self_awareness.uncertainty_snapshot(),
             "resource_governor": self.resource_governor.snapshot(),
@@ -605,10 +602,7 @@ class PIKALiveRuntime:
         from core.phase36.controller import EvolutionIntelligence
         report = EvolutionIntelligence(self.root).inspect()
         if isinstance(report, dict):
-            report["self_awareness"] = (
-                self.self_awareness._last_refresh
-                or self.self_awareness.engine.status()
-            )
+            report["self_awareness"] = self.self_awareness.status()
             report["capability_map"] = self.self_awareness.capability_map()
             report["uncertainty"] = self.self_awareness.uncertainty_snapshot()
         return report
