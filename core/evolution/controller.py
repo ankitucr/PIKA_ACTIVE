@@ -4,6 +4,9 @@ from pathlib import Path
 
 from .identity import load_identity
 from .inventory import scan, resources
+from core.self_awareness.runtime_adapter import SelfAwarenessRuntimeAdapter
+from core.self_awareness.uncertainty_ledger import UncertaintyLedger
+from core.evolution.resource_governor import ResourceGovernor
 from .ledger import Ledger
 from .memory import ExperienceMemory
 from .reflection import reflect
@@ -40,6 +43,15 @@ class EvolutionController:
         self.knowledge_real = self.knowledge.resolve()
         self.knowledge.mkdir(parents=True, exist_ok=True)
         self.identity = load_identity(self.knowledge)
+        self.resource_governor = ResourceGovernor(self.root)
+        self.uncertainty_ledger = UncertaintyLedger(
+            self.knowledge / "UNCERTAINTY_LEDGER.jsonl"
+        )
+        self.self_awareness = SelfAwarenessRuntimeAdapter(
+            self.root,
+            uncertainty_ledger=self.uncertainty_ledger,
+            memory_path=self.knowledge / "EXPERIENCE_MEMORY.jsonl",
+        )
         self.ledger = Ledger(self.knowledge / "EVOLUTION_LEDGER.jsonl")
         self.memory = ExperienceMemory(self.knowledge / "EXPERIENCE_MEMORY.jsonl")
         self.factory = ToolFactory(self.knowledge)
@@ -72,6 +84,10 @@ class EvolutionController:
                 ),
             },
             "ledger": ledger,
+            "self_awareness": self.self_awareness.engine.status(),
+            "capability_map": self.self_awareness.capability_map(),
+            "uncertainty": self.uncertainty_ledger.snapshot(),
+            "resource_governor": self.resource_governor.snapshot(),
             "phase37": {
                 **self.experiments.summary(),
                 "discovery": self.discovery.summary(),
@@ -110,7 +126,7 @@ class EvolutionController:
 
     def observe(self):
         inventory = scan(self.root)
-        resource_snapshot = resources(self.root)
+        resource_snapshot = resources(self.root, governor=self.resource_governor)
         (self.knowledge / "SYSTEM_MAP.json").write_text(
             json.dumps(inventory, indent=2), encoding="utf-8"
         )
@@ -432,9 +448,31 @@ class EvolutionController:
         )
 
     def cycle(self):
+        self_awareness_report = self.self_awareness.refresh()
         inventory, resource_snapshot = self.observe()
-        reflection = reflect(self.memory.path, live_only=True)
-        goals = plan(inventory, reflection, self.knowledge)
+        reflection = reflect(
+            self.memory.path,
+            live_only=True,
+            uncertainty_ledger=self.uncertainty_ledger,
+        )
+        uncertainty_snapshot = self.uncertainty_ledger.snapshot()
+        goals = plan(
+            inventory,
+            reflection,
+            self.knowledge,
+            uncertainty_snapshot=uncertainty_snapshot,
+            resource_snapshot=resource_snapshot,
+            goal_validator=self.self_awareness.enforce_identity,
+        )
+        goals["self_awareness"] = {
+            "success": self_awareness_report.get("success", False),
+            "files_scanned": self_awareness_report.get("inventory", {}).get("file_count"),
+            "policy": self_awareness_report.get("policy"),
+        }
+        goals["uncertainty_summary"] = {
+            "unknowns": len(uncertainty_snapshot.get("unresolved_unknowns", [])),
+            "contradictions": len(uncertainty_snapshot.get("unresolved_contradictions", [])),
+        }
         diagnostics = analyze_file(self.memory.path)
         diagnostic_path = self.knowledge / "DIAGNOSTIC_ANALYSIS.json"
         diagnostic_temp = diagnostic_path.with_suffix(".json.tmp")
@@ -469,6 +507,12 @@ class EvolutionController:
             "last_cycle": "OBSERVED_REFLECTED_PLANNED",
             "python_files": inventory["python_file_count"],
             "goals_proposed": len(goals["goals"]),
+            "self_awareness": {
+                "success": self_awareness_report.get("success", False),
+                "capability_summary": self_awareness_report.get("engine", {}).get("capability_summary"),
+            },
+            "uncertainty": goals["uncertainty_summary"],
+            "resource_governor": resource_snapshot.get("resource_governor"),
             "phase37": phase37,
             "candidate_discovery": discovery_result["summary"],
             "execution": "LOCAL_CANDIDATE_DIAGNOSTICS_ONLY",
@@ -483,6 +527,10 @@ class EvolutionController:
             "state": state,
             "reflection": reflection,
             "plan": goals,
+            "self_awareness": self_awareness_report,
+            "capability_map": self.self_awareness.capability_map(),
+            "uncertainty": uncertainty_snapshot,
+            "resource_governor": resource_snapshot.get("resource_governor"),
             "phase37": phase37,
             "discovery": discovery_result,
             "inventory": {
