@@ -29,7 +29,14 @@ def write_new(path: Path, data: bytes, mode: int = 0o600):
         os.fsync(fd)
     finally:
         os.close(fd)
-    os.chmod(path, mode)
+    if os.name == "posix":
+        os.chmod(path, mode)
+    elif os.name == "nt":
+        from core.windows_acl import is_owner_only_acl, set_owner_only_acl
+        if not set_owner_only_acl(path) or not is_owner_only_acl(path):
+            raise SystemExit(f"Could not establish owner-only ACL: {path.name}")
+    else:
+        raise SystemExit("Unsupported platform for host-attestor secret ACL provisioning.")
 
 
 def main() -> int:
@@ -55,10 +62,22 @@ def main() -> int:
     state_dir = Path(args.state_dir).expanduser().absolute()
     public_path = Path(args.public_config_out).expanduser().absolute()
     for directory in (etc_dir, state_dir, public_path.parent):
+        existed = directory.exists()
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         if directory.is_symlink():
             parser.error(f"Symlink directory rejected: {directory}")
-        directory.chmod(0o700)
+        if os.name == "posix":
+            directory.chmod(0o700)
+        elif os.name == "nt":
+            from core.windows_acl import is_owner_only_acl, set_owner_only_acl
+            accepted = (
+                is_owner_only_acl(directory)
+                if existed else set_owner_only_acl(directory)
+            )
+            if not accepted or not is_owner_only_acl(directory):
+                parser.error(f"Directory ACL is not owner-only: {directory}")
+        else:
+            parser.error("Unsupported platform for host-attestor secret ACL provisioning.")
 
     private_key = Ed25519PrivateKey.generate()
     private_pem = private_key.private_bytes(
