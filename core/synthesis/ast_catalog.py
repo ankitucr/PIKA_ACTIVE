@@ -24,6 +24,8 @@ class AstTransformCatalog:
         "bounded_retry_backoff_v1",
         "context_manager_safety_v1",
         "syntax_repair_v1",
+        "literal_replacement_v1",
+        "evidence_bound_replacement_v1",
     })
     TYPE_NAMES = frozenset({"str", "int", "float", "bool", "bytes", "list", "dict", "tuple", "set"})
     RETRY_EXCEPTIONS = frozenset({"TimeoutError", "ConnectionError", "OSError"})
@@ -65,6 +67,24 @@ class AstTransformCatalog:
         if rule_id == "none_comparison_identity_v1":
             candidate, count = _replace_none_comparison(source)
             return {"candidate_source": candidate, "edit_count": count, "rule_id": rule_id}
+
+        if rule_id in {"literal_replacement_v1", "evidence_bound_replacement_v1"}:
+            spec = request.get("patch_spec")
+            if not isinstance(spec, dict):
+                raise AstTransformError("patch_spec must be a structured object")
+            before = spec.get("before")
+            after = spec.get("after")
+            if (not isinstance(before, str) or not before or len(before) > 20_000
+                    or not isinstance(after, str) or len(after) > 20_000):
+                raise AstTransformError("patch_spec before/after must be bounded strings")
+            occurrences = source.count(before)
+            if occurrences != 1:
+                raise AstTransformError(
+                    "literal replacement requires exactly one matching baseline occurrence"
+                )
+            candidate = source.replace(before, after, 1)
+            ast.parse(candidate)
+            return {"candidate_source": candidate, "edit_count": 1, "rule_id": rule_id}
         if rule_id == "syntax_repair_v1":
             proposed = request.get("proposed_source", source)
             if not isinstance(proposed, str) or len(proposed.encode("utf-8")) > 500_000:
