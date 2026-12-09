@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import time
 from pathlib import Path
 from typing import Any
@@ -92,6 +93,25 @@ class BodyTaskRouter:
                     raise ValueError("content must be a string")
                 result = self.body.create_workspace_file(path, content)
             elif action == "sandbox.tests":
+                global_attested = os.getenv("PIKA_GLOBAL_ATTESTED_MODE", "").strip().lower()
+                if global_attested in {"1", "true", "yes", "required", "enforced"}:
+                    result = {
+                        "success": False,
+                        "stage": "global_attested_mode_required",
+                        "execution_started": False,
+                        "sandboxed": False,
+                        "attested": False,
+                        "promotion_allowed": False,
+                        "trust": "UNVERIFIED_LOCAL",
+                        "message": "Local sandbox execution is disabled while global attested mode is required.",
+                    }
+                    record = self._record(task_id, action, started, False, result)
+                    return {
+                        "task_id": task_id,
+                        "accepted": False,
+                        "result": result,
+                        "audit": record,
+                    }
                 sources = payload.get("source_paths")
                 tests = payload.get("test_paths")
                 if not isinstance(sources, list) or not isinstance(tests, list):
