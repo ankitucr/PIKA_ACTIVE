@@ -989,6 +989,20 @@ class PIKALiveRuntime:
         acknowledged_not_os_sandboxed: bool = False,
         context_paths: list[str] | None = None,
     ) -> dict[str, Any]:
+        global_attested = os.getenv("PIKA_GLOBAL_ATTESTED_MODE", "").strip().lower()
+        if global_attested in {"1", "true", "yes", "required", "enforced"}:
+            return {
+                "success": False,
+                "stage": "global_attested_mode_required",
+                "execution_started": False,
+                "trust": "UNVERIFIED_LOCAL",
+                "attested": False,
+                "promotion_allowed": False,
+                "message": (
+                    "Local diagnostics are disabled while global attested mode is required. "
+                    "Configure and verify the independent result-attested runner."
+                ),
+            }
         return self.diagnostics.run(
             candidate_id,
             test_path=test_path,
