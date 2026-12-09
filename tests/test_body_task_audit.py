@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -62,6 +63,7 @@ def test_symlink_journal_path_is_rejected(tmp_path):
         BodyTaskAuditJournal(link)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows byte-range lock contention is covered by the Windows lock suite.")
 def test_concurrent_appends_are_serialized(tmp_path):
     journal = _journal(tmp_path)
 
