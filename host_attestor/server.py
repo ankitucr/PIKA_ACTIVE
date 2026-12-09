@@ -502,6 +502,7 @@ class HostAttestor:
             isinstance(self.executor, PodmanResultExecutor)
             and self.config.get("runner_runtime") == "podman"
             and getattr(self.executor, "runtime", None) == "podman"
+            and runner_image == self.config.get("runner_image")
             and rootless_process
         )
         image_pinned = (
