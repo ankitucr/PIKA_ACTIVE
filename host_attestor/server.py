@@ -74,19 +74,34 @@ def _absolute_no_symlinks(path: str | Path, *, must_exist: bool = True) -> Path:
     return absolute.resolve(strict=must_exist)
 
 
+def _assert_private_path(path: Path, *, directory: bool, label: str) -> None:
+    if path.is_symlink():
+        raise HostAttestorError(f"{label} must not be a symlink.")
+    metadata = path.stat()
+    if directory and not stat.S_ISDIR(metadata.st_mode):
+        raise HostAttestorError(f"{label} must be a directory.")
+    if not directory and not stat.S_ISREG(metadata.st_mode):
+        raise HostAttestorError(f"{label} must be a regular file.")
+    if os.name == "posix":
+        if stat.S_IMODE(metadata.st_mode) & 0o077:
+            raise HostAttestorError(f"{label} must have owner-only permissions.")
+        get_uid = getattr(os, "geteuid", None)
+        if callable(get_uid) and metadata.st_uid != get_uid():
+            raise HostAttestorError(f"{label} must be owned by the attestor service user.")
+    elif os.name == "nt":
+        from core.windows_acl import is_owner_only_acl
+        if not is_owner_only_acl(path):
+            raise HostAttestorError(f"{label} ACL must be restricted to the current user, SYSTEM and Administrators.")
+    else:
+        raise HostAttestorError("Unsupported platform for host-attestor ACL verification.")
+
+
 def _read_owner_file(path: Path, *, maximum: int = 65536) -> bytes:
     if path.is_symlink() or not path.is_file():
         raise HostAttestorError(f"Protected host file is missing or is a symlink: {path.name}")
     metadata = path.stat()
-    if os.name == 'posix' and stat.S_IMODE(metadata.st_mode) & 0o077:
-        raise HostAttestorError(f"{path.name} must have owner-only permissions.")
-    if hasattr(os, "geteuid") and metadata.st_uid != os.geteuid():
-        raise HostAttestorError(f"{path.name} must be owned by the attestor service user.")
-    parent_meta = path.parent.stat()
-    if os.name == 'posix' and stat.S_IMODE(parent_meta.st_mode) & 0o077:
-        raise HostAttestorError(f"{path.parent.name} must have owner-only permissions.")
-    if hasattr(os, "geteuid") and parent_meta.st_uid != os.geteuid():
-        raise HostAttestorError(f"{path.parent.name} must be owned by the attestor service user.")
+    _assert_private_path(path, directory=False, label=path.name)
+    _assert_private_path(path.parent, directory=True, label=path.parent.name)
     if metadata.st_size < 1 or metadata.st_size > maximum:
         raise HostAttestorError(f"{path.name} has an invalid size.")
     return path.read_bytes()
@@ -351,10 +366,20 @@ class HostAttestor:
             format=serialization.PublicFormat.Raw,
         ).hex()
         self.storage_dir = _absolute_no_symlinks(config["storage_dir"], must_exist=False)
+        storage_existed = self.storage_dir.exists()
         self.storage_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        self.storage_dir.chmod(0o700)
-        if self.storage_dir.is_symlink():
-            raise HostAttestorError("Attestor storage directory symlink rejected.")
+        if os.name == "posix":
+            self.storage_dir.chmod(0o700)
+        elif os.name == "nt":
+            from core.windows_acl import is_owner_only_acl, set_owner_only_acl
+            if storage_existed:
+                if not is_owner_only_acl(self.storage_dir):
+                    raise HostAttestorError("Existing attestor storage directory ACL is not restricted.")
+            elif not set_owner_only_acl(self.storage_dir):
+                raise HostAttestorError("Could not establish an owner-only attestor storage directory ACL.")
+        else:
+            raise HostAttestorError("Unsupported platform for host-attestor storage protection.")
+        _assert_private_path(self.storage_dir, directory=True, label="attestor storage directory")
         self.executor = executor or PodmanResultExecutor(
             runtime=config["runner_runtime"], image=config["runner_image"],
             storage_dir=self.storage_dir,
@@ -376,12 +401,14 @@ class HostAttestor:
         try:
             if not stat.S_ISREG(os.fstat(lock_fd).st_mode):
                 raise HostAttestorError("Challenge nonce lock is not a regular file.")
+            _assert_private_path(self.nonce_lock, directory=False, label="challenge nonce lock")
             acquire_lock_fd(lock_fd, exclusive=True)
             previous = "0" * 64
             seen = set()
             if self.nonce_path.exists():
                 if self.nonce_path.is_symlink() or self.nonce_path.stat().st_size > 100 * 1024 * 1024:
                     raise HostAttestorError("Challenge nonce journal is unsafe or oversized.")
+                _assert_private_path(self.nonce_path, directory=False, label="challenge nonce journal")
                 for number, line in enumerate(self.nonce_path.read_text(encoding="utf-8").splitlines(), 1):
                     row = json.loads(line)
                     body = {key: value for key, value in row.items() if key != "entry_hash"}
@@ -404,6 +431,7 @@ class HostAttestor:
             encoded = _canonical(row) + bytes((10,))
             out = os.open(self.nonce_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0), 0o600)
             try:
+                _assert_private_path(self.nonce_path, directory=False, label="challenge nonce journal")
                 written = os.write(out, encoded)
                 if written != len(encoded):
                     raise OSError("Short challenge nonce reservation.")
@@ -421,11 +449,13 @@ class HostAttestor:
         try:
             if not stat.S_ISREG(os.fstat(fd).st_mode):
                 raise HostAttestorError("Attestation audit lock is not a regular file.")
+            _assert_private_path(self.audit_lock, directory=False, label="attestation audit lock")
             acquire_lock_fd(fd, exclusive=True)
             previous = "0" * 64
             if self.audit_path.exists():
                 if self.audit_path.is_symlink() or self.audit_path.stat().st_size > 100 * 1024 * 1024:
                     raise HostAttestorError("Attestation audit journal is unsafe or oversized.")
+                _assert_private_path(self.audit_path, directory=False, label="attestation audit journal")
                 for number, line in enumerate(self.audit_path.read_text(encoding="utf-8").splitlines(), 1):
                     row = json.loads(line)
                     body = {key: value for key, value in row.items() if key != "entry_hash"}
@@ -447,6 +477,7 @@ class HostAttestor:
             encoded = _canonical(row) + b"\n"
             out = os.open(self.audit_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0), 0o600)
             try:
+                _assert_private_path(self.audit_path, directory=False, label="attestation audit journal")
                 written = os.write(out, encoded)
                 if written != len(encoded):
                     raise OSError("Short attestation audit append.")
@@ -466,13 +497,27 @@ class HostAttestor:
             isinstance(runner_image, str)
             and re.search(r"@sha256:[0-9a-f]{64}$", runner_image) is not None
         )
-        nonce_store_persistent = (
-            self.storage_dir.is_dir()
-            and not self.storage_dir.is_symlink()
-            and self.nonce_path.parent == self.storage_dir
-            and not self.nonce_path.is_symlink()
-            and not self.nonce_lock.is_symlink()
-        )
+        try:
+            _assert_private_path(
+                self.storage_dir, directory=True, label="attestor storage directory"
+            )
+            nonce_paths_safe = (
+                self.nonce_path.parent == self.storage_dir
+                and self.nonce_lock.parent == self.storage_dir
+                and not self.nonce_path.is_symlink()
+                and not self.nonce_lock.is_symlink()
+            )
+            if nonce_paths_safe and self.nonce_path.exists():
+                _assert_private_path(
+                    self.nonce_path, directory=False, label="challenge nonce journal"
+                )
+            if nonce_paths_safe and self.nonce_lock.exists():
+                _assert_private_path(
+                    self.nonce_lock, directory=False, label="challenge nonce lock"
+                )
+            nonce_store_persistent = nonce_paths_safe
+        except (OSError, HostAttestorError):
+            nonce_store_persistent = False
         public_key_fingerprint = hashlib.sha256(
             bytes.fromhex(self.public_key_hex)
         ).hexdigest()
