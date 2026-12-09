@@ -38,7 +38,9 @@ def _private_file(path: Path, raw: bytes):
         os.fsync(fd)
     finally:
         os.close(fd)
-    if os.name == "nt":
+    if os.name == "posix":
+        path.chmod(0o600)
+    elif os.name == "nt":
         from core.windows_acl import is_owner_only_acl, set_owner_only_acl
         if not set_owner_only_acl(path) or not is_owner_only_acl(path):
             raise AssertionError(f"Could not restrict test secret ACL: {path.name}")
