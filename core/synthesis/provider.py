@@ -132,9 +132,11 @@ class CompositeSynthesisProvider(SynthesisProvider):
         self.providers = tuple(providers)
         if not self.providers:
             raise ValueError("at least one synthesis provider is required")
-        self.synthesis_mode = "external-opt-in" if any(
-            getattr(item, "synthesis_mode", "external") != "native" for item in self.providers
-        ) else "native"
+        self.synthesis_mode = (
+            "external-opt-in"
+            if any(not isinstance(item, NativeRuleSynthesisProvider) for item in self.providers)
+            else "native"
+        )
         self.external_ai_bypassed = self.synthesis_mode == "native"
 
     def available(self) -> bool:
