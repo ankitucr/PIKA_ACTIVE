@@ -243,9 +243,23 @@ class AstTransformCatalog:
                 orelse=[],
             )
             function.body[body_index:body_index + 1] = [loop]
-            if not any(isinstance(node, ast.Import) and any(alias.name == "time" for alias in node.names)
-                       for node in tree.body):
-                tree.body.insert(0, ast.Import(names=[ast.alias(name="time")]))
+            if not any(
+                (isinstance(node, ast.Import) and any(alias.name == "time" for alias in node.names))
+                or (isinstance(node, ast.ImportFrom) and node.module == "time")
+                for node in tree.body
+            ):
+                insertion = 1 if (
+                    tree.body and isinstance(tree.body[0], ast.Expr)
+                    and isinstance(tree.body[0].value, ast.Constant)
+                    and isinstance(tree.body[0].value.value, str)
+                ) else 0
+                while (
+                    insertion < len(tree.body)
+                    and isinstance(tree.body[insertion], ast.ImportFrom)
+                    and tree.body[insertion].module == "__future__"
+                ):
+                    insertion += 1
+                tree.body.insert(insertion, ast.Import(names=[ast.alias(name="time")]))
             return {"candidate_source": self._render(tree), "edit_count": 1, "rule_id": rule_id}
 
         if rule_id == "context_manager_safety_v1":
