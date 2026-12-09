@@ -138,8 +138,11 @@ class UncertaintyLedger:
                 flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
                 fd = os.open(self.path, flags, 0o600)
                 try:
-                    if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    metadata = os.fstat(fd)
+                    if not stat.S_ISREG(metadata.st_mode):
                         raise UncertaintyLedgerError("Uncertainty journal must be a regular file.")
+                    if metadata.st_size + len(encoded) > self.MAX_BYTES:
+                        raise UncertaintyLedgerError("Uncertainty journal exceeds size limit.")
                     if os.name == "posix":
                         os.fchmod(fd, 0o600)
                     offset = 0
