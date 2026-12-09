@@ -38,16 +38,34 @@ class NativePatternSynthesizer:
         self.catalog = catalog or AstTransformCatalog(self.root / "workspace")
 
     @staticmethod
-    def _verified(record: dict[str, Any]) -> bool:
+    def _verified_evidence(record: dict[str, Any]) -> list[dict[str, Any]]:
         state = record.get("verification_status") or record.get("status")
-        digest = record.get("source_sha256") or record.get("sha256")
-        provenance = record.get("provenance")
-        return (
+        explicitly_verified = (
             record.get("verified_for_reuse") is True
             or state in NativePatternSynthesizer.VERIFIED_STATES
-        ) and isinstance(digest, str) and _DIGEST.fullmatch(digest) is not None and (
-            isinstance(provenance, dict) or isinstance(record.get("evidence"), list)
         )
+        if not explicitly_verified:
+            return []
+        direct = {
+            "source_sha256": record.get("source_sha256") or record.get("sha256"),
+            "path": record.get("path"),
+            "provenance": record.get("provenance"),
+            "evidence": record.get("evidence"),
+        }
+        candidates = [direct]
+        evidence = record.get("evidence")
+        if isinstance(evidence, list):
+            candidates.extend(item for item in evidence if isinstance(item, dict))
+        return [
+            item for item in candidates
+            if isinstance(item.get("source_sha256") or item.get("sha256"), str)
+            and _DIGEST.fullmatch(item.get("source_sha256") or item.get("sha256"))
+            and (
+                isinstance(item.get("provenance"), dict)
+                or isinstance(item.get("evidence"), list)
+                or isinstance(item, dict) and item is not direct
+            )
+        ]
 
     def verified_patterns(self) -> list[dict[str, Any]]:
         patterns: list[dict[str, Any]] = []
@@ -55,36 +73,40 @@ class NativePatternSynthesizer:
         facts = knowledge.get("facts", [])
         if isinstance(facts, list):
             for fact in facts[:5000]:
-                if not isinstance(fact, dict) or not self._verified(fact):
+                if not isinstance(fact, dict):
                     continue
                 rule_id = fact.get("rule_id") or fact.get("pattern_id")
                 if rule_id not in self.catalog.RULES:
                     continue
-                patterns.append({
-                    "rule_id": rule_id,
-                    "source_sha256": fact.get("source_sha256") or fact.get("sha256"),
-                    "path": fact.get("path"),
-                    "score": min(100, int(fact.get("evidence_count", 1) or 1) * 5),
-                    "source": "native_knowledge_extractor",
-                    "pattern_id": fact.get("id"),
-                })
+                for evidence in self._verified_evidence(fact):
+                    digest = evidence.get("source_sha256") or evidence.get("sha256")
+                    patterns.append({
+                        "rule_id": rule_id,
+                        "source_sha256": digest,
+                        "path": evidence.get("path") or fact.get("path"),
+                        "score": min(100, int(fact.get("evidence_count", 1) or 1) * 5),
+                        "source": "native_knowledge_extractor",
+                        "pattern_id": fact.get("id"),
+                    })
         memory = _read_object(self.memory_path)
         lessons = memory.get("lessons", [])
         if isinstance(lessons, list):
             for lesson in lessons[:5000]:
-                if not isinstance(lesson, dict) or not self._verified(lesson):
+                if not isinstance(lesson, dict):
                     continue
                 rule_id = lesson.get("rule_id") or lesson.get("pattern_id")
                 if rule_id not in self.catalog.RULES:
                     continue
-                patterns.append({
-                    "rule_id": rule_id,
-                    "source_sha256": lesson.get("source_sha256") or lesson.get("sha256"),
-                    "path": lesson.get("path"),
-                    "score": min(100, int(lesson.get("confidence_score", 1) or 1)),
-                    "source": "memory_manager",
-                    "pattern_id": lesson.get("id") or lesson.get("pattern_id"),
-                })
+                for evidence in self._verified_evidence(lesson):
+                    digest = evidence.get("source_sha256") or evidence.get("sha256")
+                    patterns.append({
+                        "rule_id": rule_id,
+                        "source_sha256": digest,
+                        "path": evidence.get("path") or lesson.get("path"),
+                        "score": min(100, int(lesson.get("confidence_score", 1) or 1)),
+                        "source": "memory_manager",
+                        "pattern_id": lesson.get("id") or lesson.get("pattern_id"),
+                    })
         return patterns
 
     def synthesize(self, request: dict[str, Any]) -> list[dict[str, Any]]:
