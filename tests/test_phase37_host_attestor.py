@@ -38,7 +38,10 @@ def _private_file(path: Path, raw: bytes):
         os.fsync(fd)
     finally:
         os.close(fd)
-    path.chmod(0o600)
+    if os.name == "nt":
+        from core.windows_acl import is_owner_only_acl, set_owner_only_acl
+        if not set_owner_only_acl(path) or not is_owner_only_acl(path):
+            raise AssertionError(f"Could not restrict test secret ACL: {path.name}")
 
 
 class FakeExecutor:
@@ -83,8 +86,16 @@ def _host(tmp_path: Path, executor: FakeExecutor):
     state = tmp_path / "state"
     etc.mkdir(mode=0o700)
     state.mkdir(mode=0o700)
-    etc.chmod(0o700)
-    state.chmod(0o700)
+    if os.name == "posix":
+        etc.chmod(0o700)
+        state.chmod(0o700)
+    elif os.name == "nt":
+        from core.windows_acl import is_owner_only_acl, set_owner_only_acl
+        for directory in (etc, state):
+            if not set_owner_only_acl(directory) or not is_owner_only_acl(directory):
+                raise AssertionError(
+                    f"Could not restrict test attestor directory ACL: {directory.name}"
+                )
 
     key = Ed25519PrivateKey.generate()
     pem = key.private_bytes(
