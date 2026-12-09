@@ -741,7 +741,7 @@ class PIKALiveRuntime:
             "success": success,
             "state": "VERIFIED" if success else "BLOCKED_DEPLOYMENT_UNVERIFIED",
             "global_attested_mode_requested": global_requested,
-            "fallback_allowed": not global_requested,
+            "fallback_allowed": not requested,
             "execution_mode": (
                 "GLOBAL_ATTESTED_REQUIRED" if global_requested
                 else "ATTESTED_MODE_CONFIGURED_BUT_NOT_ENFORCED"
