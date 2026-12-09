@@ -2,7 +2,7 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-def plan(inventory: dict, reflection: dict, knowledge: Path) -> dict:
+def plan(inventory: dict, reflection: dict, knowledge: Path, *, uncertainty_snapshot: dict | None = None, resource_snapshot: dict | None = None, goal_validator=None) -> dict:
     """Evidence-led goal proposal. It never executes a goal."""
     goals = []
     scan_errors = int(inventory.get("scan_errors") or 0)
@@ -102,6 +102,36 @@ def plan(inventory: dict, reflection: dict, knowledge: Path) -> dict:
             "reason": f"Only {brain_count} live Brain execution(s) remain after excluding test/superseded records; run varied real tasks to build evidence. Test noise must not create goals.",
             "evidence_required": ["live_execution_event", "evaluator_result", "task_variety"],
         })
+    uncertainty_snapshot = uncertainty_snapshot or reflection.get("uncertainty_snapshot") or {}
+    unresolved_unknowns = uncertainty_snapshot.get("unresolved_unknowns", [])
+    unresolved_contradictions = uncertainty_snapshot.get("unresolved_contradictions", [])
+    if isinstance(unresolved_unknowns, list):
+        for item in unresolved_unknowns[:10]:
+            if not isinstance(item, dict):
+                continue
+            unknown_id = str(item.get("unknown_id") or "unknown")[:24]
+            goals.append({
+                "id": f"investigate_uncertainty_{unknown_id}",
+                "priority": 84,
+                "status": "PROPOSED",
+                "reason": f"Unresolved knowledge gap: {str(item.get('concept', 'unspecified concept'))[:180]}",
+                "uncertainty_ref": unknown_id,
+                "evidence_required": ["structured_question", "source_provenance", "independent_verification"],
+            })
+    if isinstance(unresolved_contradictions, list):
+        for item in unresolved_contradictions[:10]:
+            if not isinstance(item, dict):
+                continue
+            contradiction_id = str(item.get("contradiction_id") or "contradiction")[:24]
+            goals.append({
+                "id": f"resolve_contradiction_{contradiction_id}",
+                "priority": 96,
+                "status": "PROPOSED",
+                "reason": "Conflicting claims require provenance review; neither side is overwritten.",
+                "uncertainty_ref": contradiction_id,
+                "evidence_required": ["both_claims_preserved", "independent_source", "resolution_provenance"],
+            })
+
     if not goals:
         goals.append({
             "id": "review_architecture_and_test_coverage", "priority": 50, "status": "PROPOSED",
@@ -144,10 +174,33 @@ def plan(inventory: dict, reflection: dict, knowledge: Path) -> dict:
         }
 
     goals.sort(key=lambda item: (-item["priority"], item["id"]))
+    gate_results = []
+    if callable(goal_validator):
+        accepted_goals = []
+        for goal in goals:
+            decision = goal_validator(goal)
+            gate_results.append({
+                "goal_id": goal.get("id"),
+                "accepted": bool(decision.get("accepted")),
+                "violations": decision.get("violations", []),
+            })
+            if decision.get("accepted"):
+                accepted_goals.append(goal)
+        goals = accepted_goals
+    resource_advice = None
+    if isinstance(resource_snapshot, dict):
+        resource_advice = resource_snapshot.get("resource_governor")
     return {
         "schema": "pika.goal_queue.v2",
         "generated_at": time.time(),
         "brain_executions_reviewed": brain_count,
         "goals": goals,
+        "identity_gate": {
+            "checked": len(gate_results),
+            "rejected": sum(1 for item in gate_results if not item["accepted"]),
+            "results": gate_results,
+            "policy": "LOCAL_LEARNING_GOALS_ALLOWED_PLAN_ONLY",
+        },
+        "resource_advice": resource_advice,
         "execution_policy": "PLAN_ONLY_NO_AUTOMATIC_EXECUTION",
     }
