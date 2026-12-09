@@ -171,8 +171,8 @@ def _project(tmp_path):
     root = tmp_path / "project"
     (root / "core").mkdir(parents=True)
     (root / "tests").mkdir()
-    (root / "core/sample.py").write_bytes(b"VALUE = 1\\n")
-    (root / "tests/test_smoke.py").write_bytes(b"def test_smoke(): assert True\\n")
+    (root / "core/sample.py").write_bytes(b"VALUE = 1\n")
+    (root / "tests/test_smoke.py").write_bytes(b"def test_smoke(): assert True\n")
     return root
 
 
