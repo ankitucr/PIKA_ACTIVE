@@ -686,7 +686,8 @@ class PIKALiveRuntime:
                                                 key_bytes
                                             ).hexdigest()
                                             checks["pinned_public_key"] = (
-                                                len(key_bytes) == 32
+                                                checks["pinned_public_key"]
+                                                and len(key_bytes) == 32
                                                 and expected_fingerprint
                                                 == health.get("public_key_sha256")
                                                 and backend_id in trusted_entry.get(
