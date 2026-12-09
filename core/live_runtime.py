@@ -653,6 +653,7 @@ class PIKALiveRuntime:
                     attestation_report=None,
                     synthesis_mode=self.verified_patch_pipeline.synthesis_mode,
                     external_ai_bypassed=self.verified_patch_pipeline.external_ai_bypassed,
+                    uncertainty_context=attempt.get("uncertainty_context", {}),
                 )
         return {
             **base,
