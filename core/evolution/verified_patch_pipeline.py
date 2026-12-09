@@ -87,8 +87,7 @@ class VerifiedPatchPipeline:
             )
         )
         self.synthesis_mode = (
-            "native" if not self.allow_external_synthesis
-            else str(getattr(self.provider, "synthesis_mode", "external-opt-in"))
+            "external-opt-in" if self.allow_external_synthesis else "native"
         )
         self.external_ai_bypassed = not self.allow_external_synthesis
         self.resource_governor = resource_governor or ResourceGovernor(
