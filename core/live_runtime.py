@@ -632,6 +632,8 @@ class PIKALiveRuntime:
                                     checks["service_reachable"] = health.get("status") == "ready"
                                     checks["backend_identity"] = checks["backend_identity"] and (
                                         health.get("backend_id") == backend_id
+                                        and health.get("integration_type")
+                                        == "core.phase36.remote_backend.HttpResultAttestationBackend"
                                     )
                                     checks["runner_image_digest"] = bool(
                                         health.get("runner_image_digest_pinned") is True
