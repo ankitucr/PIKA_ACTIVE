@@ -62,6 +62,7 @@ class PIKALiveRuntime:
         self.result_runner_error = result_runner_error
         self._evolution_lock = threading.Lock()
         self._native_cognition = None
+        self._body_task_router = None
 
     @classmethod
     def build(
@@ -490,10 +491,265 @@ class PIKALiveRuntime:
             "execution_policy": "READ_ONLY_ANALYSIS_ONLY_NO_SOURCE_MODIFICATION_OR_GOAL_AUTOMATION",
         }
         self._atomic_report(knowledge / "EVOLUTION_WORK_REPORT.json", work_report)
-        result["live_analysis"] = work_report
+        result["live_analysis"] = {
+            **work_report,
+            "strategy_reliability": strategy_report,
+            "diagnostic_analysis": diagnostics,
+            "latency_profile": latency_report,
+        }
         result["verified_self_improvement"] = self._run_verified_self_improvement()
         result["capability_pipeline"] = self._run_capability_pipeline()
         return result
+
+
+    def dispatch_body_task(self, task: dict[str, Any]) -> dict[str, Any]:
+        """Dispatch only allow-listed PC-body actions and persist every audit row."""
+        from core.host.body_task_router import BodyTaskRouter
+        from core.host.pc_body import PCBodyRuntime
+
+        if self._body_task_router is None:
+            body = PCBodyRuntime(self.root)
+            audit_path = (
+                self.root / "data" / "body_task_audit" / "events.jsonl"
+            )
+            self._body_task_router = BodyTaskRouter(body, audit_path=audit_path)
+        return self._body_task_router.dispatch(task)
+
+    def verify_body_task_audit_journal(self) -> dict[str, Any]:
+        """Verify the durable audit journal, initializing its configured path if needed."""
+        if self._body_task_router is None:
+            from core.host.body_task_router import BodyTaskRouter
+            from core.host.pc_body import PCBodyRuntime
+
+            self._body_task_router = BodyTaskRouter(
+                PCBodyRuntime(self.root),
+                audit_path=self.root / "data" / "body_task_audit" / "events.jsonl",
+            )
+        return self._body_task_router.verify_audit_journal()
+
+    def verify_attestor_deployment(self) -> dict[str, Any]:
+        """Fail-closed deployment check for the independent global attestor.
+
+        No local execution path is selected here. When global attested mode is
+        requested, any missing deployment prerequisite blocks attested work.
+        """
+        import hashlib
+        import json
+        import re
+        import stat
+        import urllib.request
+        from urllib.parse import urlsplit, urlunsplit
+
+        truthy = {"1", "true", "yes", "required", "enforced"}
+        global_requested = os.getenv("PIKA_GLOBAL_ATTESTED_MODE", "").strip().lower() in truthy
+        configured_names = (
+            "PIKA_RESULT_ATTESTOR_CONFIG",
+            "PIKA_RESULT_ATTESTOR_URL",
+            "PIKA_RESULT_ATTESTOR_TOKEN_FILE",
+            "PIKA_RESULT_ATTESTOR_BACKEND_ID",
+            "PIKA_RESULT_ATTESTATION_REPLAY_JOURNAL",
+        )
+        any_configured = any(os.getenv(name) for name in configured_names)
+        requested = global_requested or any_configured
+        if not requested:
+            return {
+                "success": True,
+                "state": "NOT_REQUESTED",
+                "global_attested_mode_requested": False,
+                "fallback_allowed": True,
+                "checks": {},
+                "errors": [],
+            }
+
+        checks: dict[str, bool] = {
+            "runner_available": False,
+            "backend_identity": False,
+            "service_reachable": False,
+            "pinned_public_key": False,
+            "approver_attestor_key_separation": False,
+            "replay_nonce_store_persistent": False,
+            "runner_image_digest": False,
+            "network_isolation": False,
+        }
+        details: dict[str, Any] = {}
+        errors: list[str] = []
+        runner = self.result_runner
+        if runner is None:
+            errors.append("GLOBAL_ATTESTED_MODE_REQUIRES_CONFIGURED_RESULT_RUNNER")
+        else:
+            try:
+                runner_status = runner.status()
+                backend = getattr(runner, "backend", None)
+                trust_policy = getattr(runner, "trust_policy", None)
+                replay_guard = getattr(runner, "replay_guard", None)
+                checks["runner_available"] = bool(
+                    getattr(runner, "available", False)
+                    and isinstance(runner_status, dict)
+                    and runner_status.get("local_execution_fallback") is False
+                )
+                backend_id = getattr(backend, "backend_id", None)
+                expected_backend = (
+                    os.getenv("PIKA_RESULT_ATTESTOR_BACKEND_ID") or backend_id
+                )
+                checks["backend_identity"] = bool(
+                    isinstance(backend_id, str)
+                    and backend_id
+                    and expected_backend == backend_id
+                    and runner_status.get("backend_id") == backend_id
+                )
+                endpoint = getattr(backend, "endpoint", None)
+                if isinstance(endpoint, str):
+                    parsed = urlsplit(endpoint)
+                    if (
+                        parsed.scheme == "https"
+                        and parsed.hostname
+                        and parsed.username is None
+                        and parsed.password is None
+                    ):
+                        health_url = urlunsplit((
+                            parsed.scheme, parsed.netloc, "/health", "", ""
+                        ))
+                        request = urllib.request.Request(
+                            health_url,
+                            headers={"Accept": "application/json"},
+                            method="GET",
+                        )
+                        with urllib.request.urlopen(request, timeout=5) as response:
+                            health_raw = response.read(65537)
+                            if response.status == 200 and len(health_raw) <= 65536:
+                                health = json.loads(health_raw.decode("utf-8"))
+                                if isinstance(health, dict):
+                                    details["service"] = {
+                                        key: health.get(key) for key in (
+                                            "status", "backend_id", "attestor_id",
+                                            "integration_type", "runtime",
+                                            "runner_image", "runner_image_digest_pinned",
+                                            "public_key_sha256",
+                                            "replay_nonce_store_persistent",
+                                            "network_isolation",
+                                        )
+                                    }
+                                    checks["service_reachable"] = health.get("status") == "ready"
+                                    checks["backend_identity"] = checks["backend_identity"] and (
+                                        health.get("backend_id") == backend_id
+                                    )
+                                    checks["runner_image_digest"] = bool(
+                                        health.get("runner_image_digest_pinned") is True
+                                        and isinstance(health.get("runner_image"), str)
+                                        and re.search(
+                                            r"@sha256:[0-9a-f]{64}$",
+                                            health.get("runner_image", ""),
+                                        )
+                                    )
+                                    checks["network_isolation"] = (
+                                        health.get("network_isolation") == "none"
+                                        and health.get("runtime") == "rootless-podman"
+                                    )
+                                    checks["replay_nonce_store_persistent"] = (
+                                        health.get("replay_nonce_store_persistent") is True
+                                    )
+                                    trusted = getattr(trust_policy, "_trusted", {})
+                                    attestor_id = health.get("attestor_id")
+                                    trusted_entry = (
+                                        trusted.get(attestor_id)
+                                        if isinstance(trusted, dict)
+                                        and isinstance(attestor_id, str)
+                                        else None
+                                    )
+                                    key_hex = (
+                                        trusted_entry.get("public_key_hex")
+                                        if isinstance(trusted_entry, dict)
+                                        else None
+                                    )
+                                    if isinstance(key_hex, str):
+                                        try:
+                                            key_bytes = bytes.fromhex(key_hex)
+                                            expected_fingerprint = hashlib.sha256(
+                                                key_bytes
+                                            ).hexdigest()
+                                            checks["pinned_public_key"] = (
+                                                len(key_bytes) == 32
+                                                and expected_fingerprint
+                                                == health.get("public_key_sha256")
+                                                and backend_id in trusted_entry.get(
+                                                    "backend_ids", ()
+                                                )
+                                            )
+                                        except ValueError:
+                                            checks["pinned_public_key"] = False
+                details["runner"] = runner_status
+
+                guard_path = getattr(replay_guard, "path", None)
+                guard_root = getattr(replay_guard, "project_root", None)
+                if guard_path is not None and guard_root is not None:
+                    path = Path(guard_path)
+                    parent = path.parent
+                    try:
+                        path.relative_to(Path(guard_root).resolve())
+                        outside_project = False
+                    except ValueError:
+                        outside_project = True
+                    safe = (
+                        outside_project
+                        and parent.is_dir()
+                        and not path.is_symlink()
+                        and not parent.is_symlink()
+                    )
+                    if safe and os.name == "posix":
+                        safe = not (stat.S_IMODE(parent.stat().st_mode) & 0o077)
+                    elif safe and os.name == "nt":
+                        from core.windows_acl import is_owner_only_acl
+                        safe = is_owner_only_acl(parent)
+                    checks["replay_nonce_store_persistent"] = (
+                        checks["replay_nonce_store_persistent"] and safe
+                    )
+
+                approval_config = os.getenv("PIKA_OPERATOR_APPROVAL_TRUST_CONFIG")
+                if approval_config and isinstance(trust_policy, object):
+                    from core.phase36.operator_approval import (
+                        load_operator_approval_trust_policy,
+                    )
+                    approval_policy = load_operator_approval_trust_policy(
+                        approval_config,
+                        project_root=self.root,
+                        purpose="PRODUCTION_PROMOTION",
+                    )
+                    operator_keys = set(getattr(approval_policy, "_keys", {}).values())
+                    attestor_keys = set()
+                    trusted = getattr(trust_policy, "_trusted", {})
+                    if isinstance(trusted, dict):
+                        for entry in trusted.values():
+                            if isinstance(entry, dict):
+                                try:
+                                    attestor_keys.add(
+                                        bytes.fromhex(entry.get("public_key_hex", ""))
+                                    )
+                                except (TypeError, ValueError):
+                                    continue
+                    checks["approver_attestor_key_separation"] = bool(
+                        operator_keys and attestor_keys
+                        and operator_keys.isdisjoint(attestor_keys)
+                    )
+                    details["operator_approval_purpose"] = approval_policy.purpose
+            except Exception as exc:
+                errors.append(f"DEPLOYMENT_CHECK_ERROR:{type(exc).__name__}")
+        for name, passed in checks.items():
+            if not passed:
+                errors.append("CHECK_FAILED:" + name)
+        success = all(checks.values())
+        return {
+            "success": success,
+            "state": "VERIFIED" if success else "BLOCKED_DEPLOYMENT_UNVERIFIED",
+            "global_attested_mode_requested": global_requested,
+            "fallback_allowed": not global_requested,
+            "execution_mode": (
+                "GLOBAL_ATTESTED_REQUIRED" if global_requested
+                else "ATTESTED_MODE_CONFIGURED_BUT_NOT_ENFORCED"
+            ),
+            "checks": checks,
+            "details": details,
+            "errors": errors,
+        }
 
     def attestor_status(self) -> dict[str, Any]:
         policy = self.attestor_policy
