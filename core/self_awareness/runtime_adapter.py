@@ -120,9 +120,10 @@ class SelfAwarenessRuntimeAdapter:
         return self.uncertainty_ledger.snapshot()
 
     def status(self) -> dict[str, Any]:
+        capability_map = self.capability_map()
         return {
             "runtime": self._last_refresh or self.engine.status(),
-            "capability_map": self.capability_map(),
+            "capability_map": capability_map,
             "uncertainty": self.uncertainty_snapshot(),
         }
 
