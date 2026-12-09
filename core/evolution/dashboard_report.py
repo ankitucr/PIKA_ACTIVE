@@ -27,7 +27,10 @@ class EvolutionDashboardReport:
 
     def record_candidate(self, *, candidate_hash: str, test_manifest_hash: str,
                          fitness_report: dict[str, Any], risk_classification: dict[str, Any],
-                         attestation_report: dict[str, Any] | None = None) -> dict[str, Any]:
+                         attestation_report: dict[str, Any] | None = None,
+                         synthesis_mode: str = "native",
+                         external_ai_bypassed: bool = True,
+                         uncertainty_context: dict[str, Any] | None = None) -> dict[str, Any]:
         if len(candidate_hash) != 64 or len(test_manifest_hash) != 64:
             raise ValueError("candidate and test manifest hashes must be SHA-256")
         event = {
@@ -36,6 +39,9 @@ class EvolutionDashboardReport:
             "fitness_report": fitness_report,
             "risk_classification": risk_classification,
             "attestation_report": attestation_report,
+            "synthesis_mode": synthesis_mode,
+            "external_ai_bypassed": bool(external_ai_bypassed),
+            "uncertainty_context": uncertainty_context or {},
             "created_at": time.time(),
         }
         event["event_hash"] = hashlib.sha256(json.dumps(
@@ -92,6 +98,13 @@ class EvolutionDashboardReport:
             "schema": "pika.evolution_dashboard.v1",
             "updated_at": time.time(),
             "candidate_count": len(rows),
+            "synthesis_mode": (
+                rows[-1].get("synthesis_mode", "native") if rows else "native"
+            ),
+            "external_ai_bypassed": all(
+                row.get("external_ai_bypassed", True) is True
+                for row in rows if isinstance(row, dict)
+            ),
             "verified_improvements": improvements,
             "regressions_blocked": blocked,
             "local_only_candidates": local,
