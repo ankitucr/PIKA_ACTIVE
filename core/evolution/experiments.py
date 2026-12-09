@@ -8,6 +8,7 @@ from __future__ import annotations
 import ast
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -410,6 +411,15 @@ class CandidateExperimentEngine:
             and not isinstance(item.get("duration_s"), bool)
         ]
         passed_count = sum(item["passed"] is True for item in runs)
+        ordered_durations = sorted(durations)
+        p95_index = min(len(ordered_durations) - 1, max(0, math.ceil(len(ordered_durations) * 0.95) - 1)) if ordered_durations else 0
+        memory_values = [
+            int(item["peak_memory_bytes"])
+            for item in runs
+            if isinstance(item.get("peak_memory_bytes"), int)
+            and not isinstance(item.get("peak_memory_bytes"), bool)
+            and item.get("peak_memory_bytes") >= 0
+        ]
         return {
             "passed": bool(runs) and passed_count == len(runs),
             "passed_runs": passed_count,
@@ -419,6 +429,8 @@ class CandidateExperimentEngine:
             "tests_failed": int(statistics.median([item["tests_failed"] for item in runs])),
             "tests_errors": int(statistics.median([item["tests_errors"] for item in runs])),
             "median_duration_s": round(statistics.median(durations), 6) if durations else None,
+            "p95_duration_s": ordered_durations[p95_index] if ordered_durations else None,
+            "peak_memory_bytes": max(memory_values) if memory_values else None,
             "runs": runs,
             "trust": "UNVERIFIED_LOCAL",
             "sandboxed": False,
@@ -435,6 +447,7 @@ class CandidateExperimentEngine:
         python: str | Path | None = None,
         performance_threshold: float = 0.10,
         repetitions: int = 3,
+        profile_memory: bool = False,
     ) -> dict[str, Any]:
         if not isinstance(candidate_id, str) or not re.fullmatch(r"[0-9a-f]{32}", candidate_id):
             raise ExperimentError("Invalid candidate ID.")
@@ -448,6 +461,8 @@ class CandidateExperimentEngine:
             raise ExperimentError("performance_threshold must be between 0 and 0.5.")
         if isinstance(repetitions, bool) or not isinstance(repetitions, int) or not 1 <= repetitions <= 5:
             raise ExperimentError("repetitions must be between 1 and 5.")
+        if not isinstance(profile_memory, bool):
+            raise ExperimentError("profile_memory must be a boolean.")
 
         candidate_entry = self.candidates / candidate_id
         if candidate_entry.is_symlink():
@@ -523,6 +538,8 @@ class CandidateExperimentEngine:
             "knowledge_dir": self.knowledge,
             "record": False,
         }
+        if profile_memory:
+            run_kwargs["profile_memory"] = True
         started = time.time()
         raw_runs: dict[str, list[dict[str, Any]]] = {"baseline": [], "candidate": []}
         attempts: list[dict[str, Any]] = []
@@ -614,9 +631,41 @@ class CandidateExperimentEngine:
         else:
             decision = "NO_VERIFIED_IMPROVEMENT"
 
+        from .fitness import EvolutionFitnessGate
+        fitness_gate = EvolutionFitnessGate().evaluate(
+            {
+                "pass_rate": base["passed_runs"] / max(1, base["run_count"]),
+                "regression_count": base["tests_failed"] + base["tests_errors"],
+                "latency_ms": base.get("median_duration_s", 0.0) * 1000.0,
+                "p95_latency_ms": (base.get("p95_duration_s") or 0.0) * 1000.0,
+                "peak_memory_bytes": base.get("peak_memory_bytes"),
+            },
+            {
+                "pass_rate": candidate["passed_runs"] / max(1, candidate["run_count"]),
+                "regression_count": candidate["tests_failed"] + candidate["tests_errors"],
+                "latency_ms": candidate.get("median_duration_s", 0.0) * 1000.0,
+                "p95_latency_ms": (candidate.get("p95_duration_s") or 0.0) * 1000.0,
+                "peak_memory_bytes": candidate.get("peak_memory_bytes"),
+            },
+        )
+        fitness_gate["baseline_metrics"] = {
+            "pass_rate": base["passed_runs"] / max(1, base["run_count"]),
+            "regression_count": base["tests_failed"] + base["tests_errors"],
+            "latency_ms": (base.get("median_duration_s") or 0.0) * 1000.0,
+            "p95_latency_ms": (base.get("p95_duration_s") or 0.0) * 1000.0,
+            "peak_memory_bytes": base.get("peak_memory_bytes"),
+        }
+        fitness_gate["candidate_metrics"] = {
+            "pass_rate": candidate["passed_runs"] / max(1, candidate["run_count"]),
+            "regression_count": candidate["tests_failed"] + candidate["tests_errors"],
+            "latency_ms": (candidate.get("median_duration_s") or 0.0) * 1000.0,
+            "p95_latency_ms": (candidate.get("p95_duration_s") or 0.0) * 1000.0,
+            "peak_memory_bytes": candidate.get("peak_memory_bytes"),
+        }
         experiment_id = uuid.uuid4().hex
         report = {
             "schema": "pika.phase37.experiment.v1",
+            "fitness_gate": fitness_gate,
             "experiment_id": experiment_id,
             "candidate_id": candidate_id,
             "target": metadata["target"],
