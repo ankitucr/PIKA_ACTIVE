@@ -7,7 +7,7 @@ import re
 import statistics
 from typing import Any
 
-def reflect(memory_path: Path, limit: int = 500, live_only: bool = False) -> dict:
+def reflect(memory_path: Path, limit: int = 500, live_only: bool = False, uncertainty_ledger=None) -> dict:
     """Summarize observed outcomes without inventing causes from correlations."""
     rows = []
     if memory_path.exists():
@@ -331,7 +331,20 @@ def reflect(memory_path: Path, limit: int = 500, live_only: bool = False) -> dic
         })
     diagnosis_queue = diagnosis_queue[:20]
 
+    uncertainty = (
+        uncertainty_ledger.snapshot()
+        if uncertainty_ledger is not None
+        else {
+            "unresolved_unknowns": [],
+            "unresolved_contradictions": [],
+            "stale_belief_count": 0,
+        }
+    )
+
     return {
+        "uncertainty_snapshot": uncertainty,
+        "unresolved_unknown_count": len(uncertainty.get("unresolved_unknowns", [])),
+        "unresolved_contradiction_count": len(uncertainty.get("unresolved_contradictions", [])),
         "observations_reviewed": len(rows),
         "excluded_counts": dict(excluded),
         "live_only": live_only,
