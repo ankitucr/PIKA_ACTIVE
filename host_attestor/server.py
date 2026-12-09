@@ -493,8 +493,20 @@ class HostAttestor:
     def public_status(self) -> dict[str, Any]:
         """Expose non-secret deployment facts for the client-side deployment gate."""
         runner_image = getattr(self.executor, "image", self.config["runner_image"])
+        rootless_process = (
+            os.name == "posix"
+            and callable(getattr(os, "geteuid", None))
+            and os.geteuid() != 0
+        )
+        concrete_podman_executor = (
+            isinstance(self.executor, PodmanResultExecutor)
+            and self.config.get("runner_runtime") == "podman"
+            and getattr(self.executor, "runtime", None) == "podman"
+            and rootless_process
+        )
         image_pinned = (
-            isinstance(runner_image, str)
+            concrete_podman_executor
+            and isinstance(runner_image, str)
             and re.search(r"@sha256:[0-9a-f]{64}$", runner_image) is not None
         )
         try:
@@ -526,12 +538,12 @@ class HostAttestor:
             "backend_id": self.config["backend_id"],
             "attestor_id": self.config["attestor_id"],
             "integration_type": self.config["integration_type"],
-            "runtime": "rootless-podman",
+            "runtime": "rootless-podman" if concrete_podman_executor else "unverified",
             "runner_image": runner_image,
             "runner_image_digest_pinned": image_pinned,
             "replay_nonce_store_persistent": nonce_store_persistent,
             "public_key_sha256": public_key_fingerprint,
-            "network_isolation": "none",
+            "network_isolation": "none" if concrete_podman_executor else "unverified",
             "signing_algorithm": "ed25519",
         }
 
