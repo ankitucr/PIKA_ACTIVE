@@ -539,6 +539,12 @@ class PIKALiveRuntime:
         import stat
         import urllib.request
         from urllib.parse import urlsplit, urlunsplit
+        from core.phase36.remote_backend import HttpResultAttestationBackend
+        from core.phase36.result_attestation import (
+            ResultBoundSandboxRunner,
+            RunAttestationReplayGuard,
+            RunResultAttestationTrustPolicy,
+        )
 
         truthy = {"1", "true", "yes", "required", "enforced"}
         global_requested = os.getenv("PIKA_GLOBAL_ATTESTED_MODE", "").strip().lower() in truthy
@@ -583,15 +589,25 @@ class PIKALiveRuntime:
                 trust_policy = getattr(runner, "trust_policy", None)
                 replay_guard = getattr(runner, "replay_guard", None)
                 checks["runner_available"] = bool(
-                    getattr(runner, "available", False)
+                    isinstance(runner, ResultBoundSandboxRunner)
+                    and getattr(runner, "available", False)
                     and isinstance(runner_status, dict)
                     and runner_status.get("local_execution_fallback") is False
+                )
+                checks["backend_identity"] = isinstance(
+                    backend, HttpResultAttestationBackend
+                )
+                checks["pinned_public_key"] = isinstance(
+                    trust_policy, RunResultAttestationTrustPolicy
+                )
+                replay_guard_is_real = isinstance(
+                    replay_guard, RunAttestationReplayGuard
                 )
                 backend_id = getattr(backend, "backend_id", None)
                 expected_backend = (
                     os.getenv("PIKA_RESULT_ATTESTOR_BACKEND_ID") or backend_id
                 )
-                checks["backend_identity"] = bool(
+                checks["backend_identity"] = checks["backend_identity"] and bool(
                     isinstance(backend_id, str)
                     and backend_id
                     and expected_backend == backend_id
@@ -683,7 +699,7 @@ class PIKALiveRuntime:
 
                 guard_path = getattr(replay_guard, "path", None)
                 guard_root = getattr(replay_guard, "project_root", None)
-                if guard_path is not None and guard_root is not None:
+                if replay_guard_is_real and guard_path is not None and guard_root is not None:
                     path = Path(guard_path)
                     parent = path.parent
                     try:
@@ -705,6 +721,8 @@ class PIKALiveRuntime:
                     checks["replay_nonce_store_persistent"] = (
                         checks["replay_nonce_store_persistent"] and safe
                     )
+                else:
+                    checks["replay_nonce_store_persistent"] = False
 
                 approval_config = os.getenv("PIKA_OPERATOR_APPROVAL_TRUST_CONFIG")
                 if approval_config and isinstance(trust_policy, object):
