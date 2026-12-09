@@ -602,10 +602,15 @@ class VerifiedPatchPipeline:
                     "provider": str(candidate.get("provider", "unknown"))[:160],
                     "generation_mode": "phase60_verified_patch_pipeline",
                     "diagnostic_classification": str(candidate.get("rule_id", "unknown"))[:160],
+                    "synthesis_mode": self.synthesis_mode,
+                    "external_ai_bypassed": self.external_ai_bypassed,
+                    "uncertainty_context": candidate.get("uncertainty_context", {}),
                 },
             )
             metadata_path = self.engine.candidates / staged["candidate_id"] / "candidate.json"
             metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+            metadata["synthesis_mode"] = self.synthesis_mode
+            metadata["external_ai_bypassed"] = self.external_ai_bypassed
             metadata["phase60"] = {
                 "schema": "pika.phase60.verified-candidate.v1",
                 "candidate_sha256": candidate["candidate_sha256"],
