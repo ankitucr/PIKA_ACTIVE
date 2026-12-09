@@ -116,16 +116,24 @@ class SelfAwarenessRuntimeAdapter:
     def uncertainty_snapshot(self) -> dict[str, Any]:
         return self.uncertainty_ledger.snapshot()
 
+    def status(self) -> dict[str, Any]:
+        return {
+            "runtime": self._last_refresh or self.engine.status(),
+            "capability_map": self.capability_map(),
+            "uncertainty": self.uncertainty_snapshot(),
+        }
+
     def enforce_identity(self, goal: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(goal, dict):
             return {"accepted": False, "reason": "goal_must_be_object", "goal": None}
         violations = []
+        risk = goal.get("risk") if isinstance(goal.get("risk"), dict) else {}
         for field in ("source_mutation", "execute_untrusted_code", "automatic_promotion", "self_approval"):
-            if goal.get(field) is True:
+            if goal.get(field) is True or risk.get(field) is True:
                 violations.append(f"identity_invariant:{field}_forbidden")
-        if goal.get("execution") is True and goal.get("execution_scope") != "trusted_read_only":
+        if (goal.get("execution") is True or risk.get("execution") is True) and goal.get("execution_scope") != "trusted_read_only":
             violations.append("identity_invariant:goal_execution_forbidden")
-        if goal.get("source_mutation") not in (None, False):
+        if goal.get("source_mutation") not in (None, False) or risk.get("source_mutation") not in (None, False):
             violations.append("identity_invariant:source_mutation_must_be_false")
         if goal.get("trust") == "VERIFIED" and not goal.get("trusted_evidence_ref"):
             violations.append("identity_invariant:verified_claim_requires_trusted_evidence")
