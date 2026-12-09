@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 from typing import Any
 
@@ -48,7 +49,7 @@ class SelfAwarenessRuntimeAdapter:
         self._last_refresh = {
             "schema": "pika.self_awareness_runtime.v1",
             "success": bool(engine_report.get("success")),
-            "refreshed_at": engine_report.get("generated_at"),
+            "refreshed_at": time.time(),
             "engine": engine_report,
             "inventory": {
                 "python_file_count": inventory.get("python_file_count"),
@@ -81,6 +82,8 @@ class SelfAwarenessRuntimeAdapter:
             self.refresh()
         try:
             registry = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(registry, dict):
+                registry = {"capabilities": []}
         except (OSError, ValueError):
             registry = {"capabilities": []}
         buckets: dict[str, list[dict[str, Any]]] = {
