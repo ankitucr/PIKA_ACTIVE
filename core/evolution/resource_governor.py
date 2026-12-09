@@ -83,8 +83,37 @@ class ResourceGovernor:
             load = [round(float(value), 3) for value in values]
             source = "os_getloadavg"
         except (AttributeError, OSError):
-            pass
-        return {"load_average": load, "source": source}
+            try:
+                with open("/proc/loadavg", "r", encoding="ascii") as stream:
+                    load = [round(float(value), 3) for value in stream.read().split()[:3]]
+                    source = "proc_loadavg"
+            except (OSError, ValueError):
+                pass
+        cpu_percent = None
+        if os.name == "nt":
+            try:
+                class FILETIME(ctypes.Structure):
+                    _fields_ = [("dwLowDateTime", ctypes.c_ulong), ("dwHighDateTime", ctypes.c_ulong)]
+                def ticks(value):
+                    return (int(value.dwHighDateTime) << 32) | int(value.dwLowDateTime)
+                idle_a, kernel_a, user_a = FILETIME(), FILETIME(), FILETIME()
+                idle_b, kernel_b, user_b = FILETIME(), FILETIME(), FILETIME()
+                api = ctypes.windll.kernel32
+                if api.GetSystemTimes(ctypes.byref(idle_a), ctypes.byref(kernel_a), ctypes.byref(user_a)):
+                    time.sleep(0.05)
+                    if api.GetSystemTimes(ctypes.byref(idle_b), ctypes.byref(kernel_b), ctypes.byref(user_b)):
+                        idle_delta = ticks(idle_b) - ticks(idle_a)
+                        total_delta = (
+                            ticks(kernel_b) - ticks(kernel_a)
+                            + ticks(user_b) - ticks(user_a)
+                        )
+                        if total_delta > 0:
+                            cpu_percent = round(
+                                max(0.0, min(100.0, 100.0 * (1.0 - idle_delta / total_delta))), 2
+                            )
+            except (AttributeError, OSError, TypeError, ValueError):
+                pass
+        return {"load_average": load, "cpu_percent": cpu_percent, "source": source}
 
     def snapshot(self) -> dict[str, Any]:
         total, available, memory_source = self._memory_bytes()
