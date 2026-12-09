@@ -460,12 +460,32 @@ class HostAttestor:
                 os.close(fd)
 
     def public_status(self) -> dict[str, Any]:
+        """Expose non-secret deployment facts for the client-side deployment gate."""
+        runner_image = getattr(self.executor, "image", self.config["runner_image"])
+        image_pinned = (
+            isinstance(runner_image, str)
+            and re.search(r"@sha256:[0-9a-f]{64}$", runner_image) is not None
+        )
+        nonce_store_persistent = (
+            self.storage_dir.is_dir()
+            and not self.storage_dir.is_symlink()
+            and self.nonce_path.parent == self.storage_dir
+            and not self.nonce_path.is_symlink()
+            and not self.nonce_lock.is_symlink()
+        )
+        public_key_fingerprint = hashlib.sha256(
+            bytes.fromhex(self.public_key_hex)
+        ).hexdigest()
         return {
             "status": "ready",
             "backend_id": self.config["backend_id"],
             "attestor_id": self.config["attestor_id"],
+            "integration_type": self.config["integration_type"],
             "runtime": "rootless-podman",
-            "runner_image_digest_pinned": True,
+            "runner_image": runner_image,
+            "runner_image_digest_pinned": image_pinned,
+            "replay_nonce_store_persistent": nonce_store_persistent,
+            "public_key_sha256": public_key_fingerprint,
             "network_isolation": "none",
             "signing_algorithm": "ed25519",
         }
