@@ -54,7 +54,15 @@ class BodyTaskAuditJournal:
         self.path = Path(os.path.abspath(Path(path).expanduser()))
         self.lock_path = self.path.with_name(self.path.name + ".lock")
         self.max_bytes = max_bytes
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        parent_existed = self.path.parent.exists()
+        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if not parent_existed:
+            if os.name == "posix":
+                self.path.parent.chmod(0o700)
+            elif os.name == "nt":
+                from core.windows_acl import set_owner_only_acl
+                if not set_owner_only_acl(self.path.parent):
+                    raise BodyTaskAuditError("Could not establish an owner-only audit directory ACL.")
         _reject_symlink_components(self.path)
         self._verify_directory_acl()
 
