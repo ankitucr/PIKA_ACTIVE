@@ -11,6 +11,36 @@ from core.live_runtime import PIKALiveRuntime
 INTEGRATION_TYPE = "core.phase36.remote_backend.HttpResultAttestationBackend"
 
 
+def test_local_diagnostics_are_blocked_when_global_mode_is_required(tmp_path, monkeypatch):
+    monkeypatch.setenv("PIKA_GLOBAL_ATTESTED_MODE", "true")
+
+    class FakeDiagnostics:
+        def __init__(self):
+            self.called = False
+
+        def run(self, *args, **kwargs):
+            self.called = True
+            raise AssertionError("Local diagnostics must not execute.")
+
+    diagnostics = FakeDiagnostics()
+    runtime = PIKALiveRuntime(
+        tmp_path,
+        memory=object(),
+        evolution=SimpleNamespace(),
+        diagnostics=diagnostics,
+    )
+
+    result = runtime.run_local_diagnostics(
+        "candidate-1",
+        "tests/test_candidate.py",
+        acknowledged_not_os_sandboxed=True,
+    )
+
+    assert result["stage"] == "global_attested_mode_required"
+    assert result["execution_started"] is False
+    assert diagnostics.called is False
+
+
 def test_global_mode_without_runner_fails_closed(tmp_path, monkeypatch):
     monkeypatch.setenv("PIKA_GLOBAL_ATTESTED_MODE", "1")
     for name in (
