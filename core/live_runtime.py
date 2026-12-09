@@ -178,7 +178,10 @@ class PIKALiveRuntime:
             from core.verified_self_improvement import VerifiedSelfImprovement
 
             if self._native_cognition is None:
-                self._native_cognition = NativeCognitionEngine(self.root)
+                self._native_cognition = NativeCognitionEngine(
+                    self.root,
+                    uncertainty_ledger=self.self_awareness.uncertainty_ledger,
+                )
             analysis = self._native_cognition.analyze_self()
             planner = VerifiedSelfImprovement(self.root)
             plan = planner.build_plan()
