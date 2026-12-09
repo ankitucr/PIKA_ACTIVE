@@ -251,6 +251,7 @@ class CandidateExperimentEngine:
             allowed_provenance = {
                 "discovery_id", "event_id", "task_sha256", "proposal_id",
                 "provider", "generation_mode", "diagnostic_classification",
+                "synthesis_mode",
             }
             clean_provenance = {}
             for key, value in provenance.items():
