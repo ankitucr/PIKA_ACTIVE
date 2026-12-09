@@ -18,7 +18,14 @@ def write_new(path: Path, data: bytes, mode: int = 0o600):
         os.fsync(fd)
     finally:
         os.close(fd)
-    os.chmod(path, mode)
+    if os.name == "posix":
+        os.chmod(path, mode)
+    elif os.name == "nt":
+        from core.windows_acl import is_owner_only_acl, set_owner_only_acl
+        if not set_owner_only_acl(path) or not is_owner_only_acl(path):
+            raise SystemExit(f"Could not establish owner-only ACL: {path.name}")
+    else:
+        raise SystemExit("Unsupported platform for operator approval key ACL provisioning.")
 
 
 def main():
@@ -28,10 +35,22 @@ def main():
     parser.add_argument("--promotion-approver-id", default="pika-production-approver-01")
     args = parser.parse_args()
     directory = Path(args.key_dir).expanduser().absolute()
+    existed = directory.exists()
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     if directory.is_symlink():
         parser.error("Key directory symlink rejected.")
-    directory.chmod(0o700)
+    if os.name == "posix":
+        directory.chmod(0o700)
+    elif os.name == "nt":
+        from core.windows_acl import is_owner_only_acl, set_owner_only_acl
+        accepted = (
+            is_owner_only_acl(directory) if existed
+            else set_owner_only_acl(directory)
+        )
+        if not accepted or not is_owner_only_acl(directory):
+            parser.error("Operator key directory ACL must be owner-only.")
+    else:
+        parser.error("Unsupported platform for operator approval key ACL provisioning.")
     if args.learning_approver_id == args.promotion_approver_id:
         parser.error("Learning and promotion approver IDs must be different.")
     configs = []
