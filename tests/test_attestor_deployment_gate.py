@@ -158,7 +158,7 @@ def test_configured_deployment_is_verified_offline_with_fake_health_response(
 
     result = runtime.verify_attestor_deployment()
 
-    assert result["success"] is True
+    assert result["success"] is True, result
     assert result["state"] == "VERIFIED"
     assert all(result["checks"].values())
 
