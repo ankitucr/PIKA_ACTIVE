@@ -84,6 +84,19 @@ jobs:
       - name: Prepare best-effort local diagnostic venv (not an OS sandbox)
         run: python -m core.evolution.local_runner setup
 
+      - name: Run Phase 60 native-first synthesis contracts (offline)
+        env:
+          PIKA_LOCAL_FREE_EXPERIMENTATION: "1"
+          PIKA_EVOLUTION_MODE: "local"
+          PIKA_ENABLE_EXTERNAL_SYNTHESIS: "0"
+        run: |
+          python -m pytest -q \
+            tests/test_synthesis_provider.py \
+            tests/test_verified_patch_pipeline.py \
+            tests/test_risk_classifier_and_approve.py \
+            tests/test_evolution_fitness_dashboard.py \
+            tests/test_native_synthesis_bypass.py
+
       - name: Run Phase 46 experiment-quality contract
         run: python -m pytest -q tests/test_phase46_experiment_quality.py
 
@@ -144,7 +157,7 @@ jobs:
             tests/test_native_phase42_routes.py
 
       - name: Run Phase 59 self-model and homeostasis contracts
-        run: python -m pytest -q tests/test_self_awareness_runtime.py tests/test_uncertainty_ledger.py tests/test_resource_governor.py tests/test_phase36_6_self_awareness.py tests/test_native_reasoning.py tests/test_native_symbolic_reasoning.py tests/test_evolution_meta_learning.py tests/test_live_runtime.py
+        run: python -m pytest -q tests/test_self_awareness_runtime.py tests/test_uncertainty_ledger.py tests/test_resource_governor.py tests/test_phase36_6_self_awareness.py tests/test_native_reasoning.py tests/test_native_symbolic_reasoning.py tests/test_evolution_meta_learning.py tests/test_live_runtime.py tests/test_native_synthesis_bypass.py
 
       - name: Run broad first-party test suite (excluding live-provider scripts)
         run: |
