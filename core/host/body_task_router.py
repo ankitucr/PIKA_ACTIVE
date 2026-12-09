@@ -126,6 +126,15 @@ class BodyTaskRouter:
                         "promotion_allowed": False,
                         "trust": "UNVERIFIED_LOCAL",
                     }
+                    record = self._record(
+                        task_id, action, started, False, result
+                    )
+                    return {
+                        "task_id": task_id,
+                        "accepted": False,
+                        "result": result,
+                        "audit": record,
+                    }
                 else:
                     result = self.body.run_tests(
                         source_paths=sources,
