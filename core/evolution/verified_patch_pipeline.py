@@ -503,17 +503,50 @@ class VerifiedPatchPipeline:
 
             benchmark = FrozenGoldenBenchmark()
 
-            def golden_metrics(source: str, test_summary: dict[str, Any]) -> dict[str, Any]:
+            def golden_metrics(test_summary: dict[str, Any]) -> dict[str, Any]:
+                # The same frozen workload is run for both revisions. Candidate-specific
+                # latency comes from the actual RED/GREEN pytest process, not AST parsing
+                # the source text (which would reward smaller files, not faster code).
+                golden_source = (
+                    "from __future__ import annotations\\n"
+                    "def golden(value):\\n"
+                    "    return value is None\\n"
+                )
+
                 def json_roundtrip() -> Any:
-                    return json.loads(json.dumps({"source": source[:4096], "size": len(source)}))
+                    payload = {"values": list(range(64)), "label": "pika-phase60-golden"}
+                    return json.loads(json.dumps(payload))
 
                 def ast_parse() -> Any:
-                    return ast.parse(source)
+                    return ast.parse(golden_source)
 
                 measured = benchmark.run({
                     "json_roundtrip_small": json_roundtrip,
                     "ast_parse_small": ast_parse,
-                }, repeats=3)
+                }, repeats=7)
+                durations = sorted(
+                    float(item["duration_s"]) * 1000.0
+                    for item in test_summary.get("runs", [])
+                    if isinstance(item, dict)
+                    and isinstance(item.get("duration_s"), (int, float))
+                    and not isinstance(item.get("duration_s"), bool)
+                    and item.get("duration_s") >= 0
+                )
+                measured_p95 = (
+                    durations[min(len(durations) - 1, max(0, math.ceil(len(durations) * 0.95) - 1))]
+                    if durations else measured["p95_latency_ms"]
+                )
+                latency = (
+                    float(test_summary.get("median_duration_s")) * 1000.0
+                    if isinstance(test_summary.get("median_duration_s"), (int, float))
+                    and not isinstance(test_summary.get("median_duration_s"), bool)
+                    else measured["median_latency_ms"]
+                )
+                # Prefer source-process tracemalloc when available; otherwise use the
+                # deterministic golden workload measurement on both revisions.
+                memory = test_summary.get("peak_memory_bytes")
+                if not isinstance(memory, int) or isinstance(memory, bool) or memory <= 0:
+                    memory = measured["peak_memory_bytes"]
                 return {
                     "pass_rate": min(
                         test_summary.get("passed_runs", 0) / max(1, test_summary.get("run_count", 1)),
@@ -524,15 +557,15 @@ class VerifiedPatchPipeline:
                         + test_summary.get("tests_errors", 0)
                         + measured["regression_count"]
                     ),
-                    "latency_ms": measured["median_latency_ms"],
-                    "p95_latency_ms": measured["p95_latency_ms"],
-                    "peak_memory_bytes": measured["peak_memory_bytes"],
+                    "latency_ms": latency,
+                    "p95_latency_ms": measured_p95,
+                    "peak_memory_bytes": memory,
                     "benchmark_version": measured["version"],
                     "benchmark_suite_hash": measured["suite_hash"],
                 }
 
-            baseline_metrics = golden_metrics(baseline_source, base)
-            candidate_metrics = golden_metrics(candidate["candidate_source"], proposed)
+            baseline_metrics = golden_metrics(base)
+            candidate_metrics = golden_metrics(proposed)
             fitness = EvolutionFitnessGate(latency_tolerance=0.75).evaluate(
                 baseline_metrics, candidate_metrics
             )
