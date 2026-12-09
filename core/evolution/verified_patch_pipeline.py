@@ -433,8 +433,6 @@ class VerifiedPatchPipeline:
                     "generation_mode": "phase60_red_patch_green",
                     "diagnostic_classification": str(candidate.get("rule_id", "unknown"))[:160],
                     "synthesis_mode": self.synthesis_mode,
-                    "external_ai_bypassed": self.external_ai_bypassed,
-                    "uncertainty_context": candidate.get("uncertainty_context", {}),
                 },
             )
             run = preflight.evaluate_candidate(
