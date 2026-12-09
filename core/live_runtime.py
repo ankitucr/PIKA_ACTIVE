@@ -10,6 +10,8 @@ from typing import Any
 from core.evolution.controller import EvolutionController
 from core.phase36.local_diagnostics import LocalCandidateDiagnostics
 from core.phase36.staging import CandidateStagingManager
+from core.self_awareness.runtime_adapter import SelfAwarenessRuntimeAdapter
+from core.evolution.resource_governor import ResourceGovernor
 
 
 class PIKALiveRuntime:
@@ -49,6 +51,12 @@ class PIKALiveRuntime:
             else getattr(brain, "attestor_policy", None)
         )
         self.evolution = evolution or EvolutionController(self.root)
+        self.resource_governor = getattr(
+            self.evolution, "resource_governor", None
+        ) or ResourceGovernor(self.root)
+        self.self_awareness = getattr(
+            self.evolution, "self_awareness", None
+        ) or SelfAwarenessRuntimeAdapter(self.root)
         self.staging = staging or CandidateStagingManager(self.root)
         self.diagnostics = diagnostics or LocalCandidateDiagnostics(self.root)
         self.result_runner = result_runner
@@ -390,7 +398,8 @@ class PIKALiveRuntime:
     def evolve(self) -> dict[str, Any]:
         """Serialize heartbeat and manual evolution requests into one cycle."""
         with self._evolution_lock:
-            return self._evolve_once()
+            with self.resource_governor.workload("live_evolution"):
+                return self._evolve_once()
 
     def _evolve_once(self) -> dict[str, Any]:
         """Run observe/reflect/plan plus evidence-backed improvement analysis.
@@ -403,6 +412,18 @@ class PIKALiveRuntime:
         from core.evolution.diagnostic_analysis import analyze_rows
 
         result = self.evolution.cycle()
+        result["self_awareness"] = result.get(
+            "self_awareness",
+            self.self_awareness._last_refresh or self.self_awareness.engine.status(),
+        )
+        result["capability_map"] = result.get(
+            "capability_map", self.self_awareness.capability_map()
+        )
+        result["uncertainty"] = result.get(
+            "uncertainty", self.self_awareness.uncertainty_snapshot()
+        )
+        result["resource_governor"] = self.resource_governor.snapshot()
+        result["resource_throttle"] = self.resource_governor.throttle("live_evolution")
         rows = self._live_observations()
         observations = [row.get("observation", {}) for row in rows]
         diagnostics = analyze_rows(rows)
@@ -535,6 +556,13 @@ class PIKALiveRuntime:
             "external_llm": False,
             "model_api": False,
             "attestor_trust": self.attestor_status(),
+            "self_awareness": (
+                self.self_awareness._last_refresh
+                or self.self_awareness.engine.status()
+            ),
+            "capability_map": self.self_awareness.capability_map(),
+            "uncertainty": self.self_awareness.uncertainty_snapshot(),
+            "resource_governor": self.resource_governor.snapshot(),
             "verified_self_improvement": self._read_knowledge_report("VERIFIED_SELF_IMPROVEMENT_CYCLE.json"),
             "capability_pipeline": self._read_knowledge_report("CAPABILITY_AUTONOMOUS_PIPELINE.json"),
             "result_attested_runner": (
@@ -572,7 +600,15 @@ class PIKALiveRuntime:
     def inspect_architecture(self) -> dict[str, Any]:
         """Static inspection only; this does not import or execute project code."""
         from core.phase36.controller import EvolutionIntelligence
-        return EvolutionIntelligence(self.root).inspect()
+        report = EvolutionIntelligence(self.root).inspect()
+        if isinstance(report, dict):
+            report["self_awareness"] = (
+                self.self_awareness._last_refresh
+                or self.self_awareness.engine.status()
+            )
+            report["capability_map"] = self.self_awareness.capability_map()
+            report["uncertainty"] = self.self_awareness.uncertainty_snapshot()
+        return report
 
     def stage_repairs_from_result(self, task: str, result: dict[str, Any]) -> list[dict[str, Any]]:
         """Store generated replacement candidates as inert, hash-checked proposals."""
