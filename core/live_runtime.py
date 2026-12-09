@@ -12,6 +12,10 @@ from core.phase36.local_diagnostics import LocalCandidateDiagnostics
 from core.phase36.staging import CandidateStagingManager
 from core.self_awareness.runtime_adapter import SelfAwarenessRuntimeAdapter
 from core.evolution.resource_governor import ResourceGovernor
+from core.evolution.approval import EvolutionApprovalManager
+from core.evolution.dashboard_report import EvolutionDashboardReport
+from core.evolution.verified_patch_pipeline import VerifiedPatchPipeline
+from core.synthesis.provider import build_synthesis_provider
 
 
 class PIKALiveRuntime:
@@ -40,6 +44,7 @@ class PIKALiveRuntime:
         autonomous_policy_trust_config: str | Path | None = None,
         capability_rollback_root: str | Path | None = None,
         result_runner_error: str | None = None,
+        allow_external_synthesis: bool = False,
     ) -> None:
         self.root = Path(root).expanduser().resolve()
         if not self.root.is_dir():
@@ -70,6 +75,32 @@ class PIKALiveRuntime:
         self.result_runner_error = result_runner_error
         self._evolution_lock = threading.Lock()
         self._native_cognition = None
+        self.uncertainty_ledger = getattr(
+            self.evolution, "uncertainty_ledger",
+            getattr(self.self_awareness, "uncertainty_ledger", None),
+        )
+        self.allow_external_synthesis = bool(
+            allow_external_synthesis or os.getenv("PIKA_ENABLE_EXTERNAL_SYNTHESIS") == "1"
+        )
+        knowledge_root = Path(getattr(
+            self.evolution, "knowledge", self.root / "PIKA_KNOWLEDGE"
+        )).expanduser().resolve()
+        synthesis_provider = build_synthesis_provider(
+            workspace_root=self.root,
+            allow_external_synthesis=self.allow_external_synthesis,
+        )
+        self.verified_patch_pipeline = VerifiedPatchPipeline(
+            self.root,
+            knowledge_dir=knowledge_root,
+            provider=synthesis_provider,
+            resource_governor=self.resource_governor,
+            uncertainty_ledger=self.uncertainty_ledger,
+            allow_external_synthesis=self.allow_external_synthesis,
+        )
+        self.dashboard = EvolutionDashboardReport(knowledge_root)
+        self.approvals = EvolutionApprovalManager(
+            self.root, self.verified_patch_pipeline.engine.candidates
+        )
 
     @classmethod
     def build(
@@ -86,6 +117,7 @@ class PIKALiveRuntime:
         autonomous_policy_path: str | Path | None = None,
         autonomous_policy_trust_config: str | Path | None = None,
         capability_rollback_root: str | Path | None = None,
+        allow_external_synthesis: bool = False,
     ) -> "PIKALiveRuntime":
         project_root = Path(root or Path(__file__).resolve().parents[1]).expanduser().resolve()
         os.environ.setdefault("PIKA_KNOWLEDGE_DIR", str(project_root / "PIKA_KNOWLEDGE"))
@@ -159,6 +191,7 @@ class PIKALiveRuntime:
             autonomous_policy_trust_config=autonomous_policy_trust_config,
             capability_rollback_root=capability_rollback_root,
             result_runner_error=result_runner_error,
+            allow_external_synthesis=allow_external_synthesis,
         )
 
     def _read_knowledge_report(self, filename: str) -> dict[str, Any]:
@@ -180,8 +213,9 @@ class PIKALiveRuntime:
             if self._native_cognition is None:
                 self._native_cognition = NativeCognitionEngine(
                     self.root,
-                    uncertainty_ledger=self.self_awareness.uncertainty_ledger,
+                    uncertainty_ledger=self.uncertainty_ledger,
                 )
+            self.verified_patch_pipeline.impact_planner = self._native_cognition.test_impact_planner
             analysis = self._native_cognition.analyze_self()
             planner = VerifiedSelfImprovement(self.root)
             plan = planner.build_plan()
@@ -200,6 +234,7 @@ class PIKALiveRuntime:
                 "python_files_analyzed": analysis.get("metrics", {}).get("python_files_analyzed", 0),
                 "static_findings": len(analysis.get("findings", [])),
                 "native_hypotheses": analysis.get("hypothesis_count", 0),
+                "hypotheses": analysis.get("hypotheses", []) if isinstance(analysis.get("hypotheses"), list) else [],
                 "plan_path": plan.get("plan_path"),
                 "proposal_count": proposal_count,
                 "plan_status": plan.get("plan_status"),
@@ -516,8 +551,128 @@ class PIKALiveRuntime:
         self._atomic_report(knowledge / "EVOLUTION_WORK_REPORT.json", work_report)
         result["live_analysis"] = work_report
         result["verified_self_improvement"] = self._run_verified_self_improvement()
+        result["verified_patch_pipeline"] = self._run_phase60_hypotheses(
+            result["verified_self_improvement"].get("hypotheses", [])
+        )
         result["capability_pipeline"] = self._run_capability_pipeline()
+        result["evolution_dashboard"] = self.dashboard.build()
         return result
+
+    def _run_phase60_hypotheses(self, hypotheses: list[dict[str, Any]]) -> dict[str, Any]:
+        """Prioritize ledger-backed failures and run at most one native-first proposal."""
+        base = {
+            "schema": "pika.phase60.closed_loop.v1",
+            "synthesis_mode": self.verified_patch_pipeline.synthesis_mode,
+            "external_ai_bypassed": self.verified_patch_pipeline.external_ai_bypassed,
+            "live_source_modified": False,
+            "promotion_allowed": False,
+            "trust": "UNVERIFIED_LOCAL",
+        }
+        if not isinstance(hypotheses, list) or not hypotheses:
+            return {**base, "attempted": 0, "staged": 0, "status": "NO_HYPOTHESES"}
+        try:
+            allowed, reason = self.resource_governor.can_run("phase60_synthesis")
+            throttle = self.resource_governor.throttle("phase60_synthesis")
+        except Exception as exc:
+            return {**base, "attempted": 0, "staged": 0, "status": "RESOURCE_GOVERNOR_ERROR",
+                    "reason": type(exc).__name__}
+        if not allowed:
+            return {**base, "attempted": 0, "staged": 0, "status": "THROTTLED",
+                    "reason": reason, "resource_policy": throttle}
+
+        try:
+            snapshot = self.uncertainty_ledger.snapshot() if self.uncertainty_ledger else {}
+        except Exception:
+            snapshot = {}
+        unknowns = snapshot.get("unresolved_unknowns", []) if isinstance(snapshot, dict) else []
+        contradictions = snapshot.get("unresolved_contradictions", []) if isinstance(snapshot, dict) else []
+        unresolved = []
+        for collection in (unknowns, contradictions):
+            if isinstance(collection, list):
+                unresolved.extend(item for item in collection[:100] if isinstance(item, dict))
+        ref_ids = {
+            str(item.get("unknown_id") or item.get("contradiction_id"))
+            for item in unresolved
+            if item.get("unknown_id") or item.get("contradiction_id")
+        }
+        prioritized = []
+        for item in hypotheses[:200]:
+            if not isinstance(item, dict):
+                continue
+            finding = item.get("finding") if isinstance(item.get("finding"), dict) else {}
+            explicit_ref = item.get("uncertainty_ref")
+            source_path = finding.get("path") or item.get("target")
+            matching = [
+                row for row in unresolved
+                if (row.get("unknown_id") or row.get("contradiction_id")) == explicit_ref
+                or (source_path and row.get("path") == source_path)
+            ]
+            boost = 25 if isinstance(explicit_ref, str) and explicit_ref in ref_ids else (10 if matching else 0)
+            severity = {"high": 3, "medium": 2, "low": 1}.get(finding.get("severity"), 0)
+            prioritized.append((-(boost + severity), str(item.get("hypothesis_id", "")), {
+                **item,
+                "uncertainty_context": {
+                    "source": "PHASE59_UNCERTAINTY_LEDGER",
+                    "matched_refs": [
+                        str(row.get("unknown_id") or row.get("contradiction_id"))
+                        for row in matching[:10]
+                    ],
+                    "priority_boost": boost,
+                    "unresolved_unknown_count": len(unknowns) if isinstance(unknowns, list) else 0,
+                    "unresolved_contradiction_count": len(contradictions) if isinstance(contradictions, list) else 0,
+                },
+            }))
+        prioritized.sort(key=lambda row: (row[0], row[1]))
+        limit = max(1, min(1, int(throttle.get("batch_size", 1))))
+        attempts = []
+        for _score, _identity, hypothesis in prioritized[:limit]:
+            attempts.append(self.verified_patch_pipeline.run_hypothesis(hypothesis))
+        for attempt in attempts:
+            staged = attempt.get("staged", {}) if isinstance(attempt, dict) else {}
+            green = attempt.get("green", {}) if isinstance(attempt, dict) else {}
+            if staged.get("success") is True:
+                self.dashboard.record_candidate(
+                    candidate_hash=staged["candidate_sha256"],
+                    test_manifest_hash=staged["test_manifest_hash"],
+                    fitness_report=green["fitness_gate"],
+                    risk_classification=staged["risk_classification"],
+                    attestation_report=None,
+                    synthesis_mode=self.verified_patch_pipeline.synthesis_mode,
+                    external_ai_bypassed=self.verified_patch_pipeline.external_ai_bypassed,
+                )
+            elif (
+                isinstance(attempt, dict) and isinstance(attempt.get("patch"), dict)
+                and isinstance(green, dict) and isinstance(green.get("fitness_gate"), dict)
+                and isinstance(green.get("test_manifest_hash"), str)
+                and isinstance(attempt["patch"].get("candidate_sha256"), str)
+            ):
+                from core.evolution.risk_classifier import EvolutionRiskClassifier
+                risk = EvolutionRiskClassifier(project_root=self.root).classify(
+                    [{"path": attempt["patch"].get("target", "")}]
+                )
+                self.dashboard.record_candidate(
+                    candidate_hash=attempt["patch"]["candidate_sha256"],
+                    test_manifest_hash=green["test_manifest_hash"],
+                    fitness_report=green["fitness_gate"],
+                    risk_classification=risk,
+                    attestation_report=None,
+                    synthesis_mode=self.verified_patch_pipeline.synthesis_mode,
+                    external_ai_bypassed=self.verified_patch_pipeline.external_ai_bypassed,
+                )
+        return {
+            **base,
+            "attempted": len(attempts),
+            "staged": sum(1 for item in attempts if item.get("staged", {}).get("success") is True),
+            "status": "CYCLE_COMPLETE",
+            "resource_policy": throttle,
+            "attempts": attempts,
+        }
+
+    def handle_approval(self, candidate_id: str) -> dict[str, Any]:
+        return self.approvals.handle_approval(candidate_id)
+
+    def dashboard_report(self) -> dict[str, Any]:
+        return self.dashboard.build()
 
     def attestor_status(self) -> dict[str, Any]:
         policy = self.attestor_policy
