@@ -106,10 +106,16 @@ def plan(inventory: dict, reflection: dict, knowledge: Path, *, uncertainty_snap
     unresolved_unknowns = uncertainty_snapshot.get("unresolved_unknowns", [])
     unresolved_contradictions = uncertainty_snapshot.get("unresolved_contradictions", [])
     if isinstance(unresolved_unknowns, list):
-        for item in unresolved_unknowns[:10]:
+        seen_unknown_ids = set()
+        for item in unresolved_unknowns[:100]:
             if not isinstance(item, dict):
                 continue
             unknown_id = str(item.get("unknown_id") or "unknown")[:24]
+            if unknown_id in seen_unknown_ids:
+                continue
+            seen_unknown_ids.add(unknown_id)
+            if len(seen_unknown_ids) > 10:
+                break
             goals.append({
                 "id": f"investigate_uncertainty_{unknown_id}",
                 "priority": 84,
@@ -119,10 +125,16 @@ def plan(inventory: dict, reflection: dict, knowledge: Path, *, uncertainty_snap
                 "evidence_required": ["structured_question", "source_provenance", "independent_verification"],
             })
     if isinstance(unresolved_contradictions, list):
-        for item in unresolved_contradictions[:10]:
+        seen_contradiction_ids = set()
+        for item in unresolved_contradictions[:100]:
             if not isinstance(item, dict):
                 continue
             contradiction_id = str(item.get("contradiction_id") or "contradiction")[:24]
+            if contradiction_id in seen_contradiction_ids:
+                continue
+            seen_contradiction_ids.add(contradiction_id)
+            if len(seen_contradiction_ids) > 10:
+                break
             goals.append({
                 "id": f"resolve_contradiction_{contradiction_id}",
                 "priority": 96,
