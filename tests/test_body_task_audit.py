@@ -44,6 +44,8 @@ def test_tampered_record_is_detected(tmp_path):
 def test_partial_write_is_detected(tmp_path):
     journal = _journal(tmp_path)
     journal.path.write_bytes(b'{"partial":')
+    if os.name == "posix":
+        journal.path.chmod(0o600)
 
     report = journal.verify_journal()
     assert report["valid"] is False
