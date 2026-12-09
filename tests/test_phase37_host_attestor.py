@@ -178,7 +178,10 @@ def test_host_attestor_verifies_hash_bound_source_and_signs_measured_result(tmp_
     assert policy.verify(attestation, challenge) is True
     assert attestation["schema"] == RESULT_ATTESTATION_SCHEMA
     assert attestation["result"]["outcome"] == "PASSED"
-    assert host.public_status()["runtime"] == "rootless-podman"
+    public_status = host.public_status()
+    assert public_status["runtime"] == "unverified"
+    assert public_status["runner_image_digest_pinned"] is False
+    assert public_status["network_isolation"] == "unverified"
     assert (tmp_path / "state/attestation-audit.jsonl").is_file()
     assert (tmp_path / "state/consumed-runs.jsonl").is_file()
 
