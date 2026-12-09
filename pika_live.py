@@ -58,6 +58,10 @@ def _print_status(runtime: PIKALiveRuntime) -> None:
     print("Inference backend:", data.get("provider", {}).get("name", "none"))
     print("External LLM/API calls: DISABLED")
     print("Memory:", data.get("memory"))
+    print("Self-awareness:", data.get("self_awareness"))
+    print("Capability map:", data.get("capability_map"))
+    print("Uncertainty:", data.get("uncertainty"))
+    print("Resource governor:", data.get("resource_governor"))
     print("Ledger valid:", data.get("ledger", {}).get("valid"))
     print("Python files inventoried:", data.get("python_file_count"))
     from core.native_cognition import NativeCognitionEngine
@@ -171,6 +175,11 @@ async def _handle_command(runtime: PIKALiveRuntime, line: str) -> bool:
             "inventory": result.get("inventory"),
             "reflection": result.get("reflection"),
             "plan": result.get("plan"),
+            "self_awareness": result.get("self_awareness"),
+            "capability_map": result.get("capability_map"),
+            "uncertainty": result.get("uncertainty"),
+            "resource_governor": result.get("resource_governor"),
+            "resource_throttle": result.get("resource_throttle"),
             "verified_self_improvement": result.get("verified_self_improvement"),
             "capability_pipeline": result.get("capability_pipeline"),
         }, limit=16000)
@@ -244,7 +253,16 @@ async def _handle_command(runtime: PIKALiveRuntime, line: str) -> bool:
     elif command == "/inspect":
         print("[PIKA] Read-only architecture inspection. Project code is not imported or executed.")
         result = await asyncio.to_thread(runtime.inspect_architecture)
-        _dump({"source_summary": result.get("source_summary"), "capabilities": result.get("capabilities"), "findings": result.get("findings"), "proposals": result.get("proposals"), "governance": result.get("governance")}, limit=12000)
+        _dump({
+            "source_summary": result.get("source_summary"),
+            "capabilities": result.get("capabilities"),
+            "findings": result.get("findings"),
+            "proposals": result.get("proposals"),
+            "governance": result.get("governance"),
+            "self_awareness": result.get("self_awareness"),
+            "capability_map": result.get("capability_map"),
+            "uncertainty": result.get("uncertainty"),
+        }, limit=16000)
     elif command == "/candidates":
         _print_candidates(runtime)
     elif command == "/candidate" and len(parts) == 2:
