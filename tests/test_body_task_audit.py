@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from core.host.body_task_audit import BodyTaskAuditJournal
+from core.host.body_task_audit import BodyTaskAuditError, BodyTaskAuditJournal
 
 
 def _journal(tmp_path: Path) -> BodyTaskAuditJournal:
@@ -59,7 +59,7 @@ def test_symlink_journal_path_is_rejected(tmp_path):
     except (OSError, NotImplementedError):
         pytest.skip("Symlink creation is unavailable on this runner.")
 
-    with pytest.raises(Exception, match="Symlink"):
+    with pytest.raises(BodyTaskAuditError, match="Symlink"):
         BodyTaskAuditJournal(link)
 
 
