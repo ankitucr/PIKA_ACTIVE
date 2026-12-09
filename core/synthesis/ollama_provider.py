@@ -19,6 +19,8 @@ class OllamaSynthesisProvider(SynthesisProvider):
     """
 
     name = "local-slm"
+    synthesis_mode = "external-opt-in"
+    external_ai_bypassed = False
 
     def __init__(
         self,
