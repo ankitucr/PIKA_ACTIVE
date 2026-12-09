@@ -15,7 +15,6 @@ from core.evolution.resource_governor import ResourceGovernor
 from core.evolution.approval import EvolutionApprovalManager
 from core.evolution.dashboard_report import EvolutionDashboardReport
 from core.evolution.verified_patch_pipeline import VerifiedPatchPipeline
-from core.synthesis.provider import build_synthesis_provider
 
 
 class PIKALiveRuntime:
@@ -85,14 +84,9 @@ class PIKALiveRuntime:
         knowledge_root = Path(getattr(
             self.evolution, "knowledge", self.root / "PIKA_KNOWLEDGE"
         )).expanduser().resolve()
-        synthesis_provider = build_synthesis_provider(
-            workspace_root=self.root,
-            allow_external_synthesis=self.allow_external_synthesis,
-        )
         self.verified_patch_pipeline = VerifiedPatchPipeline(
             self.root,
             knowledge_dir=knowledge_root,
-            provider=synthesis_provider,
             resource_governor=self.resource_governor,
             uncertainty_ledger=self.uncertainty_ledger,
             allow_external_synthesis=self.allow_external_synthesis,
