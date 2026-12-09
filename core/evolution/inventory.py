@@ -23,8 +23,17 @@ def scan(root:Path):
  "python_version":sys.version.split()[0],"file_count":len(rows),"python_file_count":len(py),
  "python_files":py,"files":rows,"scan_errors":errors,
  "scope_note":"Virtualenvs, hidden directories, workspace artifacts and data trees excluded."}
-def resources(root:Path):
+def resources(root:Path, governor=None):
  d=shutil.disk_usage(root)
- return {"schema":"pika.resource_snapshot.v1","platform":platform.platform(),
+ report = {"schema":"pika.resource_snapshot.v1","platform":platform.platform(),
  "cpu_count":os.cpu_count(),"disk_total_bytes":d.total,"disk_used_bytes":d.used,
  "disk_free_bytes":d.free,"memory_note":"Portable RAM availability is not asserted."}
+ if governor is not None:
+  report["resource_governor"] = governor.snapshot()
+ else:
+  try:
+   from core.evolution.resource_governor import ResourceGovernor
+   report["resource_governor"] = ResourceGovernor(root).snapshot()
+  except (OSError, ValueError, ImportError):
+   report["resource_governor"] = {"available": False, "reason": "resource_probe_unavailable"}
+ return report
