@@ -14,8 +14,10 @@ from typing import Any
 
 from core.evolution.experiments import CandidateExperimentEngine, ExperimentError
 from core.evolution.fitness import EvolutionFitnessGate
+from core.evolution.resource_governor import ResourceGovernor
+from core.self_awareness.uncertainty_ledger import UncertaintyLedger
 from core.synthesis.patch_validator import PatchValidator
-from core.synthesis.provider import CompositeSynthesisProvider, NativeRuleSynthesisProvider
+from core.synthesis.provider import build_synthesis_provider
 
 
 class VerifiedPatchPipelineError(ValueError):
@@ -57,6 +59,9 @@ class VerifiedPatchPipeline:
         knowledge_dir: str | Path | None = None,
         provider: Any = None,
         impact_planner: Any = None,
+        resource_governor: ResourceGovernor | None = None,
+        uncertainty_ledger: UncertaintyLedger | None = None,
+        allow_external_synthesis: bool = False,
         timeout: int = 60,
     ) -> None:
         requested = Path(root).expanduser()
@@ -70,9 +75,28 @@ class VerifiedPatchPipeline:
         self.workspace_root = self.knowledge / "PHASE60_WORKSPACES"
         self.workspace_root.mkdir(parents=True, exist_ok=True)
         self.engine = CandidateExperimentEngine(self.knowledge / "PHASE60_STAGED")
-        self.provider = provider or CompositeSynthesisProvider([
-            NativeRuleSynthesisProvider(workspace_root=self.root)
-        ])
+        self.allow_external_synthesis = bool(
+            allow_external_synthesis or os.getenv("PIKA_ENABLE_EXTERNAL_SYNTHESIS") == "1"
+        )
+        # An injected provider is ignored unless external synthesis was explicitly enabled.
+        self.provider = (
+            provider if self.allow_external_synthesis and provider is not None
+            else build_synthesis_provider(
+                workspace_root=self.root,
+                allow_external_synthesis=self.allow_external_synthesis,
+            )
+        )
+        self.synthesis_mode = (
+            "native" if not self.allow_external_synthesis
+            else str(getattr(self.provider, "synthesis_mode", "external-opt-in"))
+        )
+        self.external_ai_bypassed = not self.allow_external_synthesis
+        self.resource_governor = resource_governor or ResourceGovernor(
+            self.root, max_concurrency=1
+        )
+        self.uncertainty_ledger = uncertainty_ledger or UncertaintyLedger(
+            self.knowledge / "UNCERTAINTY_LEDGER.jsonl"
+        )
         self.impact_planner = impact_planner
         self.validator = PatchValidator()
         self.timeout = max(5, min(int(timeout), 180))
@@ -108,6 +132,29 @@ class VerifiedPatchPipeline:
             handle.flush()
             os.fsync(handle.fileno())
 
+    def _uncertainty_context(self, hypothesis: dict[str, Any] | None = None) -> dict[str, Any]:
+        try:
+            snapshot = self.uncertainty_ledger.snapshot()
+        except Exception:
+            snapshot = {}
+        unknowns = snapshot.get("unresolved_unknowns", []) if isinstance(snapshot, dict) else []
+        contradictions = snapshot.get("unresolved_contradictions", []) if isinstance(snapshot, dict) else []
+        refs = []
+        for collection, key in ((unknowns, "unknown_id"), (contradictions, "contradiction_id")):
+            if isinstance(collection, list):
+                for item in collection[:100]:
+                    if isinstance(item, dict) and isinstance(item.get(key), str):
+                        refs.append(item[key])
+        explicit = hypothesis.get("uncertainty_ref") if isinstance(hypothesis, dict) else None
+        return {
+            "unresolved_unknown_count": len(unknowns) if isinstance(unknowns, list) else 0,
+            "unresolved_contradiction_count": len(contradictions) if isinstance(contradictions, list) else 0,
+            "unresolved_refs": refs[:50],
+            "matched_hypothesis_ref": explicit if isinstance(explicit, str) and explicit in refs else None,
+            "priority_boost": 25 if isinstance(explicit, str) and explicit in refs else 0,
+            "source": "PHASE59_UNCERTAINTY_LEDGER",
+        }
+
     def create_reproduction_test(self, hypothesis: dict[str, Any]) -> dict[str, Any]:
         """Create a generated pytest in a private baseline snapshot, not the repo."""
         try:
@@ -137,6 +184,12 @@ class VerifiedPatchPipeline:
                     finding.get("symbol") if isinstance(finding, dict) else None
                 ),
             }
+            uncertainty_context = self._uncertainty_context(hypothesis)
+            request.update({
+                "synthesis_mode": self.synthesis_mode,
+                "external_ai_bypassed": self.external_ai_bypassed,
+                "uncertainty_context": uncertainty_context,
+            })
             generated = self.provider.generate_tests(request)
             if not isinstance(generated, dict) or generated.get("success") is not True:
                 raise VerifiedPatchPipelineError(
@@ -174,6 +227,9 @@ class VerifiedPatchPipeline:
                 "rule_id": request.get("rule_id"),
                 "status": "REPRODUCTION_TEST_CREATED",
                 "trust": "UNTRUSTED_STRUCTURED_TEST_PROPOSAL",
+                "synthesis_mode": self.synthesis_mode,
+                "external_ai_bypassed": self.external_ai_bypassed,
+                "uncertainty_context": uncertainty_context,
                 "live_source_modified": False,
             }
             self._append({"event": "reproduction_test_created", "test_id": test_id,
@@ -298,6 +354,9 @@ class VerifiedPatchPipeline:
                 "test_paths": [test["test_path"]],
                 "state": "PATCH_VALIDATED",
                 "trust": "UNTRUSTED_SYNTHESIS_PROPOSAL",
+                "synthesis_mode": self.synthesis_mode,
+                "external_ai_bypassed": self.external_ai_bypassed,
+                "uncertainty_context": test.get("uncertainty_context", {}),
                 "live_source_modified": False,
             }
             extra_tests = hypothesis.get("regression_test_paths", [])
@@ -374,6 +433,9 @@ class VerifiedPatchPipeline:
                     "provider": str(candidate.get("provider", "unknown"))[:160],
                     "generation_mode": "phase60_red_patch_green",
                     "diagnostic_classification": str(candidate.get("rule_id", "unknown"))[:160],
+                    "synthesis_mode": self.synthesis_mode,
+                    "external_ai_bypassed": self.external_ai_bypassed,
+                    "uncertainty_context": candidate.get("uncertainty_context", {}),
                 },
             )
             run = preflight.evaluate_candidate(
@@ -556,6 +618,9 @@ class VerifiedPatchPipeline:
                 "attestation": "NOT_ATTESTED_LOCAL_RUN",
                 "promotion_allowed": False,
                 "trust": "UNVERIFIED_LOCAL",
+                "synthesis_mode": self.synthesis_mode,
+                "external_ai_bypassed": self.external_ai_bypassed,
+                "uncertainty_context": candidate.get("uncertainty_context", {}),
             }
             temp = metadata_path.with_suffix(".json.tmp")
             temp.write_text(json.dumps(metadata, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -570,6 +635,9 @@ class VerifiedPatchPipeline:
                 "trust": "UNVERIFIED_LOCAL",
                 "attestation": "REQUIRED",
                 "promotion_allowed": False,
+                "synthesis_mode": self.synthesis_mode,
+                "external_ai_bypassed": self.external_ai_bypassed,
+                "uncertainty_context": candidate.get("uncertainty_context", {}),
                 "live_source_modified": False,
             }
             self._append({"event": "candidate_staged", **response})
@@ -579,18 +647,63 @@ class VerifiedPatchPipeline:
                     "live_source_modified": False, "promotion_allowed": False}
 
     def run_hypothesis(self, hypothesis: dict[str, Any]) -> dict[str, Any]:
-        test = self.create_reproduction_test(hypothesis)
+        """Run one complete cycle only when the Phase 59 governor permits it."""
+        allowed, reason = self.resource_governor.can_run("phase60_synthesis")
+        throttle = self.resource_governor.throttle("phase60_synthesis")
+        if not allowed:
+            return {
+                "success": False,
+                "status": "THROTTLED",
+                "reason": reason,
+                "resource_policy": throttle,
+                "synthesis_mode": self.synthesis_mode,
+                "external_ai_bypassed": self.external_ai_bypassed,
+                "live_source_modified": False,
+                "promotion_allowed": False,
+            }
+        try:
+            with self.resource_governor.workload("phase60_synthesis"):
+                return self._run_hypothesis_unthrottled(hypothesis, throttle)
+        except Exception as exc:
+            return {
+                "success": False, "status": "RESOURCE_GOVERNOR_OR_PIPELINE_ERROR",
+                "error_type": type(exc).__name__, "resource_policy": throttle,
+                "synthesis_mode": self.synthesis_mode,
+                "external_ai_bypassed": self.external_ai_bypassed,
+                "live_source_modified": False, "promotion_allowed": False,
+            }
+
+    def _run_hypothesis_unthrottled(
+        self, hypothesis: dict[str, Any], throttle: dict[str, Any]
+    ) -> dict[str, Any]:
+        uncertainty = self._uncertainty_context(hypothesis)
+        enriched = {
+            **hypothesis,
+            "synthesis_mode": self.synthesis_mode,
+            "external_ai_bypassed": self.external_ai_bypassed,
+            "uncertainty_context": uncertainty,
+            "resource_policy": throttle,
+        }
+        test = self.create_reproduction_test(enriched)
         if not test.get("success"):
-            return {"success": False, "status": test.get("status"), "test": test}
+            return {"success": False, "status": test.get("status"), "test": test,
+                    "synthesis_mode": self.synthesis_mode, "external_ai_bypassed": self.external_ai_bypassed}
         red = self.verify_red(test)
         if not red.get("success"):
-            return {"success": False, "status": red.get("status"), "test": test, "red": red}
-        patch = self.generate_patch({**hypothesis, "test": test, "red_proof": red})
+            return {"success": False, "status": red.get("status"), "test": test, "red": red,
+                    "synthesis_mode": self.synthesis_mode, "external_ai_bypassed": self.external_ai_bypassed}
+        patch = self.generate_patch({**enriched, "test": test, "red_proof": red})
         if not patch.get("success"):
-            return {"success": False, "status": patch.get("state"), "test": test, "red": red, "patch": patch}
+            return {"success": False, "status": patch.get("state"), "test": test, "red": red, "patch": patch,
+                    "synthesis_mode": self.synthesis_mode, "external_ai_bypassed": self.external_ai_bypassed}
         green = self.verify_green(patch)
         if not green.get("success"):
-            return {"success": False, "status": green.get("state"), "test": test, "red": red, "patch": patch, "green": green}
+            return {"success": False, "status": green.get("state"), "test": test, "red": red, "patch": patch, "green": green,
+                    "synthesis_mode": self.synthesis_mode, "external_ai_bypassed": self.external_ai_bypassed}
         staged = self.stage_candidate(green)
         return {"success": staged.get("success") is True, "status": staged.get("state"),
-                "test": test, "red": red, "patch": patch, "green": green, "staged": staged}
+                "test": test, "red": red, "patch": patch, "green": green, "staged": staged,
+                "resource_policy": throttle, "synthesis_mode": self.synthesis_mode,
+                "external_ai_bypassed": self.external_ai_bypassed,
+                "uncertainty_context": uncertainty, "live_source_modified": False,
+                "promotion_allowed": False}
