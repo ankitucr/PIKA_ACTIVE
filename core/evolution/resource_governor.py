@@ -82,7 +82,7 @@ class ResourceGovernor:
             values = os.getloadavg()
             load = [round(float(value), 3) for value in values]
             source = "os_getloadavg"
-        except (AttributeError, OSError):
+        except (AttributeError, OSError, NotImplementedError):
             try:
                 with open("/proc/loadavg", "r", encoding="ascii") as stream:
                     load = [round(float(value), 3) for value in stream.read().split()[:3]]
