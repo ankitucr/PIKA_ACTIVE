@@ -54,6 +54,7 @@ class BodyTaskAuditJournal:
         self.path = Path(os.path.abspath(Path(path).expanduser()))
         self.lock_path = self.path.with_name(self.path.name + ".lock")
         self.max_bytes = max_bytes
+        _reject_symlink_components(self.path)
         parent_existed = self.path.parent.exists()
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         if not parent_existed:
