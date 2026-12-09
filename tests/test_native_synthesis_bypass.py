@@ -200,6 +200,9 @@ def test_three_seeded_bug_classes_complete_native_red_patch_green_fitness_stage(
         f"status={result.get('status')}, "
         f"green_error={result.get('green', {}).get('error')}, "
         f"green_reason={result.get('green', {}).get('green_reason')}, "
+        f"fitness_errors={result.get('green', {}).get('fitness_gate', {}).get('errors')}, "
+        f"baseline_metrics={result.get('green', {}).get('fitness_gate', {}).get('baseline_metrics')}, "
+        f"candidate_metrics={result.get('green', {}).get('fitness_gate', {}).get('candidate_metrics')}, "
         f"patch_error={result.get('patch', {}).get('error')}"
     )
     assert result["status"] == "STAGED_VERIFIED_LOCAL"
