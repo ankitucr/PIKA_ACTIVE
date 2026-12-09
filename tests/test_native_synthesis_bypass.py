@@ -288,7 +288,7 @@ def test_ast_catalog_exposes_reviewed_resilience_transform_registry(tmp_path):
         ),
         (
             "bounded_retry_backoff_v1",
-            "def fetch():\n    return call_service()\n",
+            "from __future__ import annotations\n\ndef fetch():\n    return call_service()\n",
             {"symbol": "fetch", "retry_spec": {"max_attempts": 3, "base_delay_ms": 1,
              "exceptions": ["TimeoutError"]}},
         ),
