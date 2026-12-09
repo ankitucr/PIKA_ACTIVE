@@ -55,6 +55,9 @@ def _canonical(predicate: str, args: tuple[str, ...], polarity: bool) -> str:
 class NativeReasoningEngine:
     """Small bounded symbolic reasoner with explicit provenance and uncertainty."""
 
+    def __init__(self, uncertainty_ledger=None) -> None:
+        self.uncertainty_ledger = uncertainty_ledger
+
     def reason(
         self,
         *,
@@ -219,7 +222,7 @@ class NativeReasoningEngine:
                 ranked.append((overlap, fact))
         ranked.sort(key=lambda pair: (-pair[0], -pair[1]["confidence"], pair[1]["id"]))
         relevant = [item for _, item in ranked[:20]]
-        return {
+        result = {
             "schema": SCHEMA,
             "success": True,
             "mode": "bounded_symbolic_forward_chaining",
@@ -252,3 +255,29 @@ class NativeReasoningEngine:
                 "Contradictions are reported, never silently resolved.",
             ],
         }
+        if self.uncertainty_ledger is not None:
+            for item in known.values():
+                self.uncertainty_ledger.record_belief({
+                    "belief_id": item.get("id"),
+                    "claim": {
+                        "predicate": item.get("predicate"),
+                        "args": item.get("args"),
+                        "polarity": item.get("polarity"),
+                    },
+                    "status": item.get("status", "OBSERVED_NOT_YET_VERIFIED"),
+                    "confidence": item.get("confidence"),
+                    "provenance": item.get("evidence", []),
+                })
+            for item in contradictions:
+                args = ", ".join(item.get("args", []))
+                self.uncertainty_ledger.record_contradiction(
+                    f"{item.get('predicate')}({args}) is true",
+                    f"{item.get('predicate')}({args}) is false",
+                    {"fact_ids": item.get("fact_ids", []), "source": "native_symbolic_reasoning"},
+                )
+            if not relevant and not contradictions:
+                self.uncertainty_ledger.record_unknown(
+                    question,
+                    {"source": "native_symbolic_reasoning", "known_fact_count": len(known)},
+                )
+        return result
