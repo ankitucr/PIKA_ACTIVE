@@ -7,6 +7,12 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from core.live_runtime import PIKALiveRuntime
+from core.phase36.remote_backend import HttpResultAttestationBackend
+from core.phase36.result_attestation import (
+    ResultBoundSandboxRunner,
+    RunAttestationReplayGuard,
+    RunResultAttestationTrustPolicy,
+)
 
 INTEGRATION_TYPE = "core.phase36.remote_backend.HttpResultAttestationBackend"
 
@@ -118,29 +124,22 @@ def _configured_runtime(tmp_path, monkeypatch, operator_public_key: bytes):
         str(tmp_path.parent / "approvers.json"),
     )
 
-    trust = SimpleNamespace(
-        _trusted={
-            attestor_id: {
-                "public_key_hex": public_key.hex(),
-                "backend_ids": frozenset({backend_id}),
-            }
+    trust = RunResultAttestationTrustPolicy({
+        attestor_id: {
+            "public_key_hex": public_key.hex(),
+            "backend_ids": [backend_id],
         }
-    )
-    backend = SimpleNamespace(
+    })
+    backend = HttpResultAttestationBackend(
+        "https://attestor.example/v1/run",
+        tmp_path.parent / "attestor-token.txt",
         backend_id=backend_id,
-        endpoint="https://attestor.example/v1/run",
     )
-    guard = SimpleNamespace(path=replay_path, project_root=tmp_path)
-    runner = SimpleNamespace(
-        available=True,
+    guard = RunAttestationReplayGuard(replay_path, project_root=tmp_path)
+    runner = ResultBoundSandboxRunner(
         backend=backend,
         trust_policy=trust,
         replay_guard=guard,
-        status=lambda: {
-            "available": True,
-            "backend_id": backend_id,
-            "local_execution_fallback": False,
-        },
     )
     return PIKALiveRuntime(
         tmp_path,
