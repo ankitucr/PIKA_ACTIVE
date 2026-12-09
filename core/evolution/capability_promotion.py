@@ -345,6 +345,11 @@ class CapabilityPromotionManager:
         report, report_sha, files, manifest = self._load_attested_report(report_path, result_attestor_config)
         if report.get("bundle_id") != bundle_id:
             raise CapabilityPromotionError("Report does not belong to the requested capability bundle.")
+        fitness_gate = report.get("fitness_gate")
+        if fitness_gate is not None and (
+            not isinstance(fitness_gate, dict) or fitness_gate.get("passed") is not True
+        ):
+            raise CapabilityPromotionError("Evolution fitness gate rejected this candidate; promotion is blocked.")
         plan_id = uuid.uuid4().hex
         rollback = {
             "rollback_id": plan_id,
