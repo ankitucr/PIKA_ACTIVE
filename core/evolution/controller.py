@@ -68,6 +68,10 @@ class EvolutionController:
         ledger = self.ledger.verify()
         system_map = self.knowledge / "SYSTEM_MAP.json"
         inventory = json.loads(system_map.read_text(encoding="utf-8")) if system_map.exists() else {}
+        capability_map = self.self_awareness.capability_map()
+        self_awareness_status = (
+            self.self_awareness._last_refresh or self.self_awareness.engine.status()
+        )
         return {
             "success": ledger["valid"],
             "identity": self.identity["name"],
@@ -84,8 +88,8 @@ class EvolutionController:
                 ),
             },
             "ledger": ledger,
-            "self_awareness": self.self_awareness.engine.status(),
-            "capability_map": self.self_awareness.capability_map(),
+            "self_awareness": self_awareness_status,
+            "capability_map": capability_map,
             "uncertainty": self.uncertainty_ledger.snapshot(),
             "resource_governor": self.resource_governor.snapshot(),
             "phase37": {
