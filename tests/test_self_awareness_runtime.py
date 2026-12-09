@@ -105,3 +105,22 @@ def test_adapter_status_exposes_uncertainty_and_capability_sections(tmp_path):
     assert "runtime" in result
     assert "capability_map" in result
     assert "uncertainty" in result
+
+def test_evolution_controller_writes_uncertainty_goals_to_goal_queue(tmp_path):
+    from core.evolution.controller import EvolutionController
+
+    _project(tmp_path)
+    controller = EvolutionController(tmp_path)
+    unknown = controller.uncertainty_ledger.record_unknown(
+        "unverified module lifecycle", {"source": "integration_test"}
+    )
+
+    result = controller.cycle()
+    queue_path = tmp_path / "PIKA_KNOWLEDGE" / "GOAL_QUEUE.json"
+    queue = json.loads(queue_path.read_text(encoding="utf-8"))
+    ids = {item["id"] for item in queue["goals"]}
+
+    assert result["self_awareness"]["success"] is True
+    assert f"investigate_uncertainty_{unknown['unknown_id']}" in ids
+    assert queue["identity_gate"]["rejected"] == 0
+    assert result["resource_governor"]["active_workload_count"] == 0
