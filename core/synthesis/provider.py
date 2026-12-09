@@ -3,18 +3,20 @@ from __future__ import annotations
 import abc
 import difflib
 import hashlib
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Iterable
 
-from core.native_evolution import _replace_none_comparison
-from core.native_repair_generator import NativeRepairCandidateGenerator
+from .ast_catalog import AstTransformCatalog
+from .pattern_synthesizer import NativePatternSynthesizer
 from .test_generator import build_reproduction_test
 
 
 class SynthesisProvider(abc.ABC):
-    """Provider contract. Outputs are proposals only and must never write source."""
+    """Provider-neutral proposal interface. Implementations cannot write live source."""
 
     name = "abstract"
+    synthesis_mode = "native"
+    external_ai_bypassed = True
 
     @abc.abstractmethod
     def generate_patch(self, request: dict[str, Any]) -> dict[str, Any]:
@@ -29,13 +31,17 @@ class SynthesisProvider(abc.ABC):
 
 
 class NativeRuleSynthesisProvider(SynthesisProvider):
-    """Reviewed deterministic transformations, never arbitrary code generation."""
+    """Native-only AST synthesis from reviewed transformations and verified patterns."""
 
     name = "pika-native-rules"
+    synthesis_mode = "native"
+    external_ai_bypassed = True
 
     def __init__(self, workspace_root: str | Path | None = None) -> None:
-        self.repair_generator = NativeRepairCandidateGenerator(
-            workspace_root=workspace_root
+        self.workspace_root = Path(workspace_root or Path.cwd()).expanduser().resolve()
+        self.catalog = AstTransformCatalog(self.workspace_root / "workspace")
+        self.pattern_synthesizer = NativePatternSynthesizer(
+            self.workspace_root, catalog=self.catalog
         )
 
     @staticmethod
@@ -50,80 +56,75 @@ class NativeRuleSynthesisProvider(SynthesisProvider):
     def generate_patch(self, request: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(request, dict):
             return {"success": False, "error": "request_must_be_object"}
-        path = request.get("target")
-        source = request.get("baseline_source")
-        rule = request.get("rule_id")
+        path, source = request.get("target"), request.get("baseline_source")
         if not isinstance(path, str) or not isinstance(source, str):
             return {"success": False, "error": "target_and_baseline_source_required"}
+        selected = request.get("rule_id")
+        ranked_pattern = None
         try:
-            if rule == "none_comparison_identity_v1":
-                candidate, edit_count = _replace_none_comparison(source)
-            elif rule in {"literal_replacement_v1", "evidence_bound_replacement_v1"}:
-                spec = request.get("patch_spec")
-                if not isinstance(spec, dict):
-                    raise ValueError("patch_spec_required")
-                before, after = spec.get("before"), spec.get("after")
-                if (not isinstance(before, str) or not before or len(before) > 2000
-                        or not isinstance(after, str) or not after or len(after) > 2000):
-                    raise ValueError("patch_spec_text_invalid")
-                count = source.count(before)
-                if count != 1:
-                    raise ValueError("replacement_must_match_exactly_once")
-                candidate = source.replace(before, after, 1)
-                edit_count = 1
-            elif rule == "syntax_repair_v1":
-                proposed = request.get("proposed_source", source)
-                if not isinstance(proposed, str) or len(proposed.encode("utf-8")) > 500_000:
-                    raise ValueError("bounded_proposed_source_required")
-                try:
-                    import ast
-                    ast.parse(proposed, filename=path)
-                    candidate, edit_count = proposed, 1
-                except SyntaxError as exc:
-                    corrected = self.repair_generator._repair_missing_compound_colon(proposed, exc)
-                    if corrected is None:
-                        delimiter = self.repair_generator._repair_missing_closing_delimiter(proposed, exc)
-                        if delimiter is None:
-                            raise ValueError("no_reviewed_syntax_repair_matched") from exc
-                        candidate, _closer = delimiter
-                    else:
-                        candidate = corrected
-                    edit_count = 1
+            if isinstance(selected, str) and selected in self.catalog.RULES:
+                transformed = self.catalog.apply(source, selected, request)
             else:
-                return {"success": False, "error": "no_reviewed_native_rule_matches"}
-        except (ValueError, SyntaxError, TypeError) as exc:
-            return {"success": False, "error": str(exc)[:300], "provider": self.name}
-
+                candidates = self.pattern_synthesizer.synthesize(request)
+                if not candidates:
+                    return {"success": False, "error": "no_verified_native_structural_pattern_matches"}
+                ranked_pattern = candidates[0]
+                selected = ranked_pattern["rule_id"]
+                transformed = {
+                    "candidate_source": ranked_pattern["candidate_source"],
+                    "edit_count": ranked_pattern["edit_count"],
+                    "rule_id": selected,
+                }
+            candidate = transformed["candidate_source"]
+        except (ValueError, SyntaxError, TypeError, RecursionError) as exc:
+            return {"success": False, "error": str(exc)[:300], "provider": self.name,
+                    "synthesis_mode": "native", "external_ai_bypassed": True}
         base_sha = hashlib.sha256(source.encode("utf-8")).hexdigest()
         candidate_sha = hashlib.sha256(candidate.encode("utf-8")).hexdigest()
         if candidate_sha == base_sha:
             return {"success": False, "error": "candidate_is_identical_to_baseline"}
+        try:
+            import ast
+            ast.parse(candidate, filename=path)
+        except (SyntaxError, ValueError) as exc:
+            return {"success": False, "error": f"native_ast_validation_failed:{type(exc).__name__}"}
         return {
             "success": True,
             "provider": self.name,
-            "generation_mode": "deterministic_reviewed_rule",
+            "generation_mode": "native_ast_catalog" if ranked_pattern is None else "verified_structural_pattern",
             "target": path,
+            "rule_id": selected,
             "baseline_sha256": base_sha,
             "candidate_sha256": candidate_sha,
             "candidate_source": candidate,
             "diff": self._diff(path, source, candidate),
-            "edit_count": edit_count,
+            "edit_count": transformed.get("edit_count", 1),
+            "pattern_evidence": ranked_pattern,
             "trust": "UNTRUSTED_SYNTHESIS_PROPOSAL",
             "source_written": False,
             "tests_bypassed": False,
             "fitness_bypassed": False,
+            "synthesis_mode": "native",
+            "external_ai_bypassed": True,
         }
 
     def generate_tests(self, request: dict[str, Any]) -> dict[str, Any]:
         try:
             result = build_reproduction_test(request)
-        except (ValueError, TypeError, SyntaxError) as exc:
-            return {"success": False, "error": str(exc)[:300], "provider": self.name}
-        return {"success": True, "provider": self.name, **result}
+        except (ValueError, TypeError, SyntaxError, RecursionError) as exc:
+            return {"success": False, "error": str(exc)[:300], "provider": self.name,
+                    "synthesis_mode": "native", "external_ai_bypassed": True}
+        return {
+            "success": True,
+            "provider": self.name,
+            **result,
+            "synthesis_mode": "native",
+            "external_ai_bypassed": True,
+        }
 
 
 class CompositeSynthesisProvider(SynthesisProvider):
-    """Ordered router. A provider result remains untrusted regardless of origin."""
+    """Explicit opt-in router. Every provider result remains untrusted data."""
 
     name = "composite"
 
@@ -131,6 +132,10 @@ class CompositeSynthesisProvider(SynthesisProvider):
         self.providers = tuple(providers)
         if not self.providers:
             raise ValueError("at least one synthesis provider is required")
+        self.synthesis_mode = "external-opt-in" if any(
+            getattr(item, "synthesis_mode", "external") != "native" for item in self.providers
+        ) else "native"
+        self.external_ai_bypassed = self.synthesis_mode == "native"
 
     def available(self) -> bool:
         return any(provider.available() for provider in self.providers)
@@ -149,6 +154,8 @@ class CompositeSynthesisProvider(SynthesisProvider):
                         "provider": provider.name,
                         "trust": "UNTRUSTED_SYNTHESIS_PROPOSAL",
                         "provider_output_is_data_only": True,
+                        "synthesis_mode": getattr(provider, "synthesis_mode", self.synthesis_mode),
+                        "external_ai_bypassed": getattr(provider, "external_ai_bypassed", False),
                     }
                 failures.append({
                     "provider": provider.name,
@@ -162,6 +169,8 @@ class CompositeSynthesisProvider(SynthesisProvider):
             "error": "no_provider_produced_a_valid_proposal",
             "provider_failures": failures[:10],
             "source_written": False,
+            "synthesis_mode": self.synthesis_mode,
+            "external_ai_bypassed": self.external_ai_bypassed,
         }
 
     def generate_patch(self, request: dict[str, Any]) -> dict[str, Any]:
@@ -169,3 +178,22 @@ class CompositeSynthesisProvider(SynthesisProvider):
 
     def generate_tests(self, request: dict[str, Any]) -> dict[str, Any]:
         return self._route("generate_tests", request)
+
+
+def build_synthesis_provider(
+    *,
+    workspace_root: str | Path | None = None,
+    allow_external_synthesis: bool = False,
+    external_provider: SynthesisProvider | None = None,
+) -> SynthesisProvider:
+    """Build native-first. Ollama is imported only after an explicit opt-in."""
+    native = NativeRuleSynthesisProvider(workspace_root=workspace_root)
+    if not allow_external_synthesis:
+        return native
+    if external_provider is None:
+        # Deliberately local and lazy: this import cannot occur on the default path.
+        from .ollama_provider import OllamaSynthesisProvider
+        external_provider = OllamaSynthesisProvider()
+    if not isinstance(external_provider, SynthesisProvider):
+        raise TypeError("external_provider must implement SynthesisProvider")
+    return CompositeSynthesisProvider([external_provider, native])
