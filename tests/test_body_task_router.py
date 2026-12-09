@@ -88,7 +88,8 @@ def test_status_is_allowlisted_and_local_trust_is_unverified(tmp_path):
     assert router.verify_audit_journal()["valid"] is True
 
 
-def test_sandbox_acknowledgement_is_mandatory_and_local_results_stay_untrusted(tmp_path):
+def test_sandbox_acknowledgement_is_mandatory_and_local_results_stay_untrusted(tmp_path, monkeypatch):
+    monkeypatch.delenv("PIKA_GLOBAL_ATTESTED_MODE", raising=False)
     router, body = _router(tmp_path)
     payload = {"source_paths": ["core/example.py"], "test_paths": ["tests/test_example.py"]}
 
@@ -124,3 +125,23 @@ def test_optional_audit_sink_receives_record_after_durable_append(tmp_path):
     assert observed[0]["task_id"] == "test-task-001"
     assert result["audit"]["entry_hash"]
     assert router.verify_audit_journal()["valid"] is True
+
+def test_global_attested_mode_blocks_local_sandbox_even_with_ack(tmp_path, monkeypatch):
+    monkeypatch.setenv("PIKA_GLOBAL_ATTESTED_MODE", "1")
+    router, body = _router(tmp_path)
+
+    result = router.dispatch(_task(
+        "sandbox.tests",
+        {
+            "source_paths": ["core/example.py"],
+            "test_paths": ["tests/test_example.py"],
+            "acknowledge_untrusted_sandbox": True,
+        },
+    ))
+
+    assert result["accepted"] is False
+    assert result["result"]["stage"] == "global_attested_mode_required"
+    assert result["result"]["execution_started"] is False
+    assert result["result"]["trust"] == "UNVERIFIED_LOCAL"
+    assert body.calls == []
+    assert router.verify_audit_journal()["entries"] == 1
