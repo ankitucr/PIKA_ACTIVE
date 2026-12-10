@@ -78,6 +78,12 @@ def test_compile_validate_shadow_promote_and_rollback_are_deterministic(tmp_path
     assert shadow["equivalent"] is True
     assert shadow["live_outputs_changed"] is False
 
+    tampered = dict(skill)
+    tampered["source"] = skill["source"] + "# changed after shadow comparison\\n"
+    blocked = compiler.promote(tampered)
+    assert blocked["success"] is False
+    assert blocked["error"] == "source_changed_after_shadow_comparison"
+
     promoted = compiler.promote(skill)
     assert promoted["success"] is True
     assert promoted["execution_allowed"] is False

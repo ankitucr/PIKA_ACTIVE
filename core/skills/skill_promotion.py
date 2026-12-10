@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from typing import Any
 
@@ -21,15 +22,34 @@ class SkillPromotionManager:
         if validation.get("valid") is not True or shadow.get("success") is not True or shadow.get("equivalent") is not True:
             return {"success": False, "status": "BLOCKED", "error": "validation_and_equivalent_shadow_run_required"}
         name = skill["name"]
-        source_sha = skill["source_sha256"]
+        source = skill.get("source")
+        source_sha = skill.get("source_sha256")
+        validation_source_sha = validation.get("source_sha256")
+        shadow_source_sha = shadow.get("source_sha256")
+        manifest = validation.get("permission_manifest", {})
+        if (
+            not isinstance(source, str)
+            or not isinstance(source_sha, str)
+            or hashlib.sha256(source.encode("utf-8")).hexdigest() != source_sha
+            or validation_source_sha != source_sha
+            or shadow_source_sha != source_sha
+            or validation.get("replay_deterministic") is not True
+            or manifest.get("valid") is not True
+        ):
+            return {"success": False, "status": "BLOCKED", "error": "source_validation_or_shadow_binding_mismatch"}
         existing = self.registry.skills.get(name)
         if existing is not None:
             return {"success": False, "status": "BLOCKED", "error": "skill_name_already_registered"}
         source_path = validation.get("tool_factory_path")
         if not isinstance(source_path, str):
             return {"success": False, "status": "BLOCKED", "error": "missing_candidate_source_path"}
-        resolved = Path(source_path).resolve(strict=True)
+        candidate_path = Path(source_path)
+        if candidate_path.is_symlink():
+            return {"success": False, "status": "BLOCKED", "error": "candidate_source_is_symlink"}
+        resolved = candidate_path.resolve(strict=True)
         relative = resolved.relative_to(self.project_root).as_posix()
+        if not resolved.is_file() or hashlib.sha256(resolved.read_bytes()).hexdigest() != source_sha:
+            return {"success": False, "status": "BLOCKED", "error": "candidate_source_hash_mismatch"}
         memory_id = f"workflow-skill:{name}"
         pin = self.version_registry.pin_source(memory_id, {
             "path": relative,

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import time
 from typing import Any
 
@@ -56,6 +57,7 @@ class ShadowRunner:
                 mismatches.append(index)
         return {
             "success": True,
+            "source_sha256": hashlib.sha256(source.encode("utf-8")).hexdigest(),
             "equivalent": not mismatches,
             "task_count": len(tasks),
             "mismatch_indices": mismatches,

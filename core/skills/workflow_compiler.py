@@ -216,6 +216,19 @@ class WorkflowSkillCompiler:
         return report
 
     def promote(self, skill: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(skill, dict):
+            return {"success": False, "status": "BLOCKED", "error": "skill_must_be_a_dictionary"}
+        source = skill.get("source")
+        expected = skill.get("source_sha256")
+        if not isinstance(source, str) or not isinstance(expected, str):
+            return {"success": False, "status": "BLOCKED", "error": "skill_source_hash_missing"}
+        actual = hashlib.sha256(source.encode("utf-8")).hexdigest()
+        shadow = skill.get("shadow_report")
+        if actual != expected or not isinstance(shadow, dict) or shadow.get("source_sha256") != actual:
+            return {"success": False, "status": "BLOCKED", "error": "source_changed_after_shadow_comparison"}
+        validation = self.validate(skill)
+        if validation.get("valid") is not True:
+            return {"success": False, "status": "BLOCKED", "error": "revalidation_failed", "validation": validation}
         return self.promotion_manager.promote(skill)
 
     def rollback(self, skill: dict[str, Any]) -> dict[str, Any]:
