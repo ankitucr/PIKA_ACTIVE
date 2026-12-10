@@ -102,6 +102,7 @@ class PIKALiveRuntime:
             strategy_weight_manager=self.strategy_weight_manager,
             uncertainty_ledger=self.uncertainty_ledger,
             resource_governor=self.resource_governor,
+            evidence_verifier=getattr(self.attestor_policy, "verify", None),
         )
         self.memory_manager.version_registry = self.version_registry
         try:
