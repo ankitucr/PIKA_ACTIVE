@@ -1212,3 +1212,88 @@ class PIKALiveRuntime:
             context_paths=context_paths,
             acknowledge_untrusted_local_execution=acknowledged_not_os_sandboxed,
         )
+
+
+    # Phase 61: research facts are persisted as unverified observations only.
+    def ingest_public_research(self, source: str, source_type: str = "auto") -> dict[str, Any]:
+        from core.research import PublicResearchIngestor
+        return PublicResearchIngestor(self.root).ingest(source, source_type=source_type)
+
+    def list_research_claims(self, limit: int = 20) -> dict[str, Any]:
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 200:
+            return {"success": False, "error": "limit must be between 1 and 200"}
+        index = self.root / "PIKA_KNOWLEDGE" / "research" / "claims.jsonl"
+        if index.is_symlink():
+            return {"success": False, "error": "research claim index symlink rejected"}
+        rows = []
+        if index.is_file():
+            for line in index.read_text(encoding="utf-8", errors="replace").splitlines()[-2000:]:
+                try:
+                    row = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                claim = row.get("claim") if isinstance(row, dict) else None
+                if isinstance(claim, dict):
+                    rows.append(claim)
+        return {
+            "success": True,
+            "count": len(rows),
+            "claims": rows[-limit:],
+            "trust": "UNVERIFIED_RESEARCH_OBSERVATION",
+            "admission": "NOT_SUBMITTED_TO_TRUSTED_LEARNING",
+        }
+
+    def _knowledge_verifier(self):
+        from core.evolution.knowledge_verification import KnowledgeVerificationOrchestrator
+        from core.evolution.attested_experiments import ResultAttestedCandidateExperimentEngine
+        from core.native_code_impact_analysis import NativeCodeImpactAnalyzer
+        from core.native_knowledge_graph_adapter import NativeKnowledgeGraphAdapter
+        from core.native_test_impact_planner import NativeTestImpactPlanner
+        engine = self.verified_patch_pipeline.engine
+        planner = NativeTestImpactPlanner(
+            NativeCodeImpactAnalyzer(NativeKnowledgeGraphAdapter(self.root))
+        )
+        attested_engine = None
+        if self.result_runner is not None and getattr(self.result_runner, "available", False):
+            attested_engine = ResultAttestedCandidateExperimentEngine(engine, self.result_runner)
+        admission = getattr(self.evolution, "learning_admission", None)
+        if admission is None:
+            admission = getattr(self, "learning_admission", None)
+        return KnowledgeVerificationOrchestrator(
+            self.root,
+            uncertainty_ledger=self.uncertainty_ledger,
+            test_impact_planner=planner,
+            experiment_engine=engine,
+            attested_experiment_engine=attested_engine,
+            resource_governor=self.resource_governor,
+            admission=admission,
+            result_attestor_config=self.result_attestor_config,
+            operator_approval_path=getattr(self.evolution, "learning_operator_approval_path", None),
+            operator_trust_policy=getattr(self.evolution, "learning_operator_trust_policy", None),
+        )
+
+    def create_research_experiment(
+        self,
+        claim_id: str,
+        *,
+        repository: str | None = None,
+        target: str | None = None,
+    ) -> dict[str, Any]:
+        if not isinstance(claim_id, str) or not claim_id:
+            return {"success": False, "error": "claim_id_required"}
+        if (repository is None) != (target is None):
+            return {"success": False, "error": "repository_and_target_must_be_supplied_together"}
+        claims = self.list_research_claims(limit=200)
+        if claims.get("success") is not True:
+            return claims
+        claim = next((item for item in claims["claims"] if item.get("claim_id") == claim_id), None)
+        if claim is None:
+            return {"success": False, "error": "research_claim_not_found"}
+        if repository is not None:
+            claim["repository"] = repository
+            claim["target"] = target
+        return self._knowledge_verifier().create_experiment(claim)
+
+    def execute_research_experiment(self, experiment_id: str) -> dict[str, Any]:
+        return self._knowledge_verifier().execute_experiment(experiment_id)
+
