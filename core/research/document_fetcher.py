@@ -182,7 +182,7 @@ class DocumentFetcher:
         source = source.strip()
         # urllib.parse treats a Windows drive prefix (for example C:\\)
         # as a URI scheme. Recognize absolute drive paths before URL parsing.
-        is_windows_drive_path = re.match(r"^[A-Za-z]:[\\\\/]", source) is not None
+        is_windows_drive_path = len(source) >= 3 and source[0].isalpha() and source[1] == ":" and source[2] in (chr(92), "/")
         parsed = urllib.parse.urlsplit("") if is_windows_drive_path else urllib.parse.urlsplit(source)
         if parsed.scheme in {"http", "https"}:
             transport = self.http_transport
