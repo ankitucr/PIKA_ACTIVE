@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
+import re
 import mimetypes
 import socket
 import ssl
@@ -179,7 +180,10 @@ class DocumentFetcher:
         if not isinstance(source, str) or not source.strip() or len(source) > 4096:
             raise DocumentFetchError("source must be a non-empty path or URL of at most 4096 characters")
         source = source.strip()
-        parsed = urllib.parse.urlsplit(source)
+        # urllib.parse treats a Windows drive prefix (for example C:\\)
+        # as a URI scheme. Recognize absolute drive paths before URL parsing.
+        is_windows_drive_path = re.match(r"^[A-Za-z]:[\\\\/]", source) is not None
+        parsed = urllib.parse.urlsplit("") if is_windows_drive_path else urllib.parse.urlsplit(source)
         if parsed.scheme in {"http", "https"}:
             transport = self.http_transport
             try:

@@ -76,7 +76,7 @@ def _claim(tmp_path: Path):
         "status": CLAIM_STATUS,
         "source": "fixture:sample.md",
         "source_sha256": _sha(source.read_text(encoding="utf-8")),
-        "test_specs": [{"path": "tests/test_contract.py", "sha256": _sha(test.read_text(encoding="utf-8"))}],
+        "test_specs": [{"path": "tests/test_contract.py", "sha256": hashlib.sha256(test.read_bytes()).hexdigest()}],
         "candidate": {
             "target": "sample.py",
             "candidate_text": "VALUE = 2\n",
