@@ -7,7 +7,13 @@ import re
 import statistics
 from typing import Any
 
-def reflect(memory_path: Path, limit: int = 500, live_only: bool = False, uncertainty_ledger=None) -> dict:
+def reflect(
+    memory_path: Path,
+    limit: int = 500,
+    live_only: bool = False,
+    uncertainty_ledger=None,
+    strategy_weight_manager=None,
+) -> dict:
     """Summarize observed outcomes without inventing causes from correlations."""
     rows = []
     if memory_path.exists():
@@ -113,7 +119,7 @@ def reflect(memory_path: Path, limit: int = 500, live_only: bool = False, uncert
         attempts = obs.get("attempts")
         normalized_attempts = attempts if isinstance(attempts, list) else []
         observed_any_attempt = False
-        for attempt in normalized_attempts[:12]:
+        for attempt_index, attempt in enumerate(normalized_attempts[:12]):
             if not isinstance(attempt, dict):
                 continue
             raw_strategy = attempt.get("strategy") or attempt.get("decision_mode")
@@ -131,10 +137,23 @@ def reflect(memory_path: Path, limit: int = 500, live_only: bool = False, uncert
             result_known = isinstance(attempt.get("result_success"), bool)
             evaluation_known = isinstance(attempt.get("evaluation_passed"), bool)
             if result_known and evaluation_known:
-                if attempt["result_success"] and attempt["evaluation_passed"]:
+                succeeded = attempt["result_success"] is True and attempt["evaluation_passed"] is True
+                if succeeded:
                     item["succeeded"] += 1
                 else:
                     item["failed"] += 1
+                if strategy_weight_manager is not None:
+                    cohort = obs.get("task_cohort_id") or obs.get("task_sha256") or obs.get("task_signature")
+                    if isinstance(cohort, str) and cohort:
+                        strategy_weight_manager.update(
+                            cohort,
+                            candidate_strategy,
+                            {
+                                "success": succeeded,
+                                "sample_id": f"{obs.get('event_id') or 'event'}:{attempt_index}",
+                                "trust": "UNVERIFIED_OBSERVATION_ONLY",
+                            },
+                        )
             else:
                 item["incomplete"] += 1
             event_id = obs.get("event_id")
@@ -158,6 +177,18 @@ def reflect(memory_path: Path, limit: int = 500, live_only: bool = False, uncert
                 item["failed"] += 1
             else:
                 item["incomplete"] += 1
+            if strategy_weight_manager is not None and event_state in {"SUCCEEDED", "FAILED", "ERROR"}:
+                cohort = obs.get("task_cohort_id") or obs.get("task_sha256") or obs.get("task_signature")
+                if isinstance(cohort, str) and cohort:
+                    strategy_weight_manager.update(
+                        cohort,
+                        candidate_strategy,
+                        {
+                            "success": event_state == "SUCCEEDED",
+                            "sample_id": f"{obs.get('event_id') or 'event'}:legacy",
+                            "trust": "UNVERIFIED_OBSERVATION_ONLY",
+                        },
+                    )
             event_id = obs.get("event_id")
             if isinstance(event_id, str) and event_id:
                 item["event_ids"].add(event_id)
@@ -341,7 +372,15 @@ def reflect(memory_path: Path, limit: int = 500, live_only: bool = False, uncert
         }
     )
 
+    weight_snapshot = (
+        strategy_weight_manager.snapshot()
+        if strategy_weight_manager is not None
+        and callable(getattr(strategy_weight_manager, "snapshot", None))
+        else {"cohorts": {}, "policy": "NOT_CONFIGURED"}
+    )
     return {
+        "strategy_weight_snapshot": weight_snapshot,
+        "strategy_weight_policy": "COHORT_ISOLATED_ADVISORY_ONLY_NO_AUTOMATIC_ROUTING_OR_TRUST_CHANGE",
         "uncertainty_snapshot": uncertainty,
         "unresolved_unknown_count": len(uncertainty.get("unresolved_unknowns", [])),
         "unresolved_contradiction_count": len(uncertainty.get("unresolved_contradictions", [])),

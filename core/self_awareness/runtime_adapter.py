@@ -39,12 +39,17 @@ class SelfAwarenessRuntimeAdapter:
             self.root / "PIKA_KNOWLEDGE" / "EXPERIENCE_MEMORY.jsonl"
         )
         self._last_refresh: dict[str, Any] | None = None
+        self.strategy_weight_manager = None
 
     def refresh(self) -> dict[str, Any]:
         engine_report = self.engine.refresh()
         inventory = scan(self.root)
         resource_report = resources(self.root)
-        reflection = reflect(self.memory_path, live_only=True)
+        reflection = reflect(
+            self.memory_path,
+            live_only=True,
+            strategy_weight_manager=self.strategy_weight_manager,
+        )
         uncertainty = self.uncertainty_snapshot()
         self._last_refresh = {
             "schema": "pika.self_awareness_runtime.v1",

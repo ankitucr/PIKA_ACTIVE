@@ -79,6 +79,53 @@ class PIKALiveRuntime:
             self.evolution, "uncertainty_ledger",
             getattr(self.self_awareness, "uncertainty_ledger", None),
         )
+        from memory.manager import MemoryManager
+        from core.memory.version_registry import MemoryVersionRegistry
+        from core.evolution.strategy_weights import StrategyWeightManager
+        from core.evolution.consolidation_scheduler import ConsolidationScheduler
+
+        self.memory_manager = (
+            memory if callable(getattr(memory, "remember_knowledge", None))
+            and callable(getattr(memory, "stats", None))
+            else MemoryManager(self.root / "data" / "memory.json")
+        )
+        self.version_registry = MemoryVersionRegistry(
+            self.memory_manager,
+            root=self.root,
+            uncertainty_ledger=self.uncertainty_ledger,
+        )
+        self.strategy_weight_manager = StrategyWeightManager(self.memory_manager)
+        self.consolidation_scheduler = ConsolidationScheduler(
+            self.root,
+            memory_manager=self.memory_manager,
+            version_registry=self.version_registry,
+            strategy_weight_manager=self.strategy_weight_manager,
+            uncertainty_ledger=self.uncertainty_ledger,
+            resource_governor=self.resource_governor,
+        )
+        self.memory_manager.version_registry = self.version_registry
+        self.staging.version_registry = self.version_registry
+        try:
+            self.evolution.memory_manager = self.memory_manager
+            self.evolution.version_registry = self.version_registry
+            self.evolution.strategy_weight_manager = self.strategy_weight_manager
+            verified_memory = getattr(self.evolution, "verified_memory", None)
+            if verified_memory is not None:
+                verified_memory.version_registry = self.version_registry
+            discovery = getattr(self.evolution, "discovery", None)
+            discovery_staging = getattr(discovery, "staging", None)
+            if discovery_staging is not None:
+                discovery_staging.version_registry = self.version_registry
+        except (AttributeError, TypeError):
+            pass
+        try:
+            self.self_awareness.strategy_weight_manager = self.strategy_weight_manager
+        except (AttributeError, TypeError):
+            pass
+        decision_engine = getattr(self.brain, "decision_engine", None)
+        if decision_engine is not None:
+            decision_engine.strategy_weight_manager = self.strategy_weight_manager
+            decision_engine.version_registry = self.version_registry
         self.allow_external_synthesis = bool(
             allow_external_synthesis or os.getenv("PIKA_ENABLE_EXTERNAL_SYNTHESIS") == "1"
         )
@@ -549,6 +596,9 @@ class PIKALiveRuntime:
             "strategy_reliability": strategy_report,
             "diagnostic_analysis": diagnostics,
             "latency_profile": latency_report,
+            "evaluation_coverage": coverage_report,
+            "strategy_weight_snapshot": self.strategy_weight_manager.snapshot(),
+            "memory_versioning": self.version_registry.summary(),
         }
         result["verified_self_improvement"] = self._run_verified_self_improvement()
         result["verified_patch_pipeline"] = self._run_phase60_hypotheses(
@@ -941,6 +991,22 @@ class PIKALiveRuntime:
             "attempts": attempts,
         }
 
+    def run_wake_cycle(self) -> dict[str, Any]:
+        """Perform bounded wake bookkeeping; heavy consolidation remains deferred."""
+        return self.consolidation_scheduler.run_wake_cycle()
+
+    def run_sleep_cycle(self, force: bool = False) -> dict[str, Any]:
+        """Run reversible consolidation behind the existing ResourceGovernor."""
+        return self.consolidation_scheduler.run_sleep_cycle(force=force)
+
+    def notify_source_changes(
+        self,
+        changed_files: dict[str, str],
+        *,
+        reason: str = "source_hash_changed",
+    ) -> dict[str, Any]:
+        return self.version_registry.invalidate_sources(changed_files, reason=reason)
+
     def handle_approval(self, candidate_id: str) -> dict[str, Any]:
         return self.approvals.handle_approval(candidate_id)
 
@@ -1135,9 +1201,14 @@ class PIKALiveRuntime:
                         risk_level="high",
                     )
                     static = self.staging.validate_static(record["candidate_id"])
+                    source_versioning = self.notify_source_changes(
+                        {project_relative: hashlib.sha256(candidate_source.encode("utf-8")).hexdigest()},
+                        reason="source_hash_changed_during_candidate_staging",
+                    )
                     staged.append({
                         "candidate_id": record.get("candidate_id"),
                         "target": project_relative,
+                        "source_versioning": source_versioning,
                         "static_validation": static.get("state"),
                         "static_success": static.get("success") is True,
                         "execution": "NOT_EXECUTED",

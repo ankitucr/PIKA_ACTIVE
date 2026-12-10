@@ -1,5 +1,5 @@
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any
 
 
 @dataclass
@@ -8,6 +8,12 @@ class Skill:
     description: str
     capabilities: list[str] = field(default_factory=list)
     tool_names: list[str] = field(default_factory=list)
+    status: str = "ACTIVE"
+    source_sha256: str | None = None
+    version_status: str = "ACTIVE"
+    trusted_for_reuse: bool = True
+    execution_allowed: bool = True
+    metadata: dict[str, Any] = field(default_factory=dict)
 
 
 class SkillRegistry:
@@ -29,6 +35,38 @@ class SkillRegistry:
 
         self.skills[skill.name] = skill
 
+    def unregister(self, name: str, *, expected_source_sha256: str | None = None) -> bool:
+        skill = self.skills.get(name)
+        if skill is None:
+            return False
+        if expected_source_sha256 is not None and skill.source_sha256 != expected_source_sha256:
+            return False
+        del self.skills[name]
+        return True
+
+    @staticmethod
+    def _active_for_reuse(skill: Skill) -> bool:
+        return (
+            skill.version_status != "STALE"
+            and skill.status not in {"STALE", "ARCHIVED", "ROLLED_BACK"}
+            and skill.trusted_for_reuse is not False
+            and skill.execution_allowed is not False
+        )
+
+    def mark_stale(self, changed_files: dict[str, str], version_registry: Any) -> dict[str, Any]:
+        stale_ids = version_registry.detect_stale(changed_files)
+        marked = version_registry.mark_stale(stale_ids)
+        stale_set = set(stale_ids)
+        changed = []
+        for skill in self.skills.values():
+            memory_id = skill.metadata.get("memory_id") if isinstance(skill.metadata, dict) else None
+            if memory_id in stale_set:
+                skill.version_status = "STALE"
+                skill.status = "STALE"
+                skill.trusted_for_reuse = False
+                changed.append(skill.name)
+        return {"detected": stale_ids, "marked": marked, "skills_marked_stale": changed}
+
     def get(self, name: str) -> Skill:
         if name not in self.skills:
             raise ValueError(
@@ -45,7 +83,7 @@ class SkillRegistry:
         return [
             skill
             for skill in self.skills.values()
-            if capability in skill.capabilities
+            if capability in skill.capabilities and self._active_for_reuse(skill)
         ]
 
     def find_for_capabilities(
@@ -58,7 +96,8 @@ class SkillRegistry:
         scored = []
 
         for skill in self.skills.values():
-
+            if not self._active_for_reuse(skill):
+                continue
             score = len(
                 requested.intersection(
                     skill.capabilities
@@ -90,6 +129,12 @@ class SkillRegistry:
                 "description": skill.description,
                 "capabilities": skill.capabilities,
                 "tools": skill.tool_names,
+                "status": skill.status,
+                "source_sha256": skill.source_sha256,
+                "version_status": skill.version_status,
+                "trusted_for_reuse": skill.trusted_for_reuse,
+                "execution_allowed": skill.execution_allowed,
+                "metadata": dict(skill.metadata),
             }
             for name, skill in self.skills.items()
         }

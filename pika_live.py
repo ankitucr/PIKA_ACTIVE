@@ -112,6 +112,7 @@ PIKA LIVE COMMANDS
   /pc sandbox.tests --sources a.py,b.py --tests tests/test_x.py --acknowledge-untrusted-sandbox
                                  Run explicit tests locally; result remains UNVERIFIED_LOCAL
   /evolve                        Run observe -> reflect -> native TDD synthesis loop
+  /sleep [--force]               Run resource-gated wake/sleep consolidation
   /approve <candidate_id>        Bind review to exact Phase 60 evidence hashes
   /dashboard                     Show persisted verified evolution and fitness history
   /attestor-verify               Verify the configured global attestor deployment
@@ -154,6 +155,7 @@ async def _heartbeat(runtime: PIKALiveRuntime, stop: asyncio.Event,
                 print("\n[PIKA HEARTBEAT] Brain is busy; evolution cycle deferred.")
                 continue
             try:
+                wake = await asyncio.to_thread(runtime.run_wake_cycle)
                 result = await asyncio.to_thread(runtime.evolve)
                 goals = result.get("plan", {}).get("goals", [])
                 improvement = result.get("verified_self_improvement", {})
@@ -163,6 +165,7 @@ async def _heartbeat(runtime: PIKALiveRuntime, stop: asyncio.Event,
                     f" | hypotheses={improvement.get('native_hypotheses', 0)}"
                     f" | bundles={capability.get('staged_bundle_count', 0)}"
                     f" | capability={capability.get('state', 'NOT_REPORTED')}"
+                    f" | memory_stale={wake.get('memory_versions', {}).get('stale', 0)}"
                 )
             except Exception as exc:
                 print(f"\n[PIKA HEARTBEAT] cycle error: {type(exc).__name__}: {exc}")
@@ -279,7 +282,14 @@ async def _handle_command(runtime: PIKALiveRuntime, line: str) -> bool:
             "external_ai_bypassed": getattr(getattr(runtime, "verified_patch_pipeline", None), "external_ai_bypassed", None),
             "capability_pipeline": result.get("capability_pipeline"),
             "live_analysis": result.get("live_analysis"),
-        }, limit=30000)
+        }, limit=250000)
+    elif command == "/sleep":
+        if len(parts) > 2 or (len(parts) == 2 and parts[1] != "--force"):
+            print("Usage: /sleep [--force]")
+        else:
+            force = len(parts) == 2 and parts[1] == "--force"
+            result = await asyncio.to_thread(runtime.run_sleep_cycle, force)
+            _dump(result, limit=24000)
     # PIKA_VERIFIED_SELF_IMPROVEMENT_V1
     elif command == "/self-improve":
         from core.verified_self_improvement import VerifiedSelfImprovement

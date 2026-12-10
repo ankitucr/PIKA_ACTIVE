@@ -22,6 +22,7 @@ class MemoryManager:
         self.storage_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._load_error: str | None = None
+        self.version_registry = None
         for name in BUCKETS:
             setattr(self, name, [])
         self._load()
@@ -71,7 +72,12 @@ class MemoryManager:
             raw = (json.dumps(payload, indent=2, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
             fd, temp_name = tempfile.mkstemp(prefix=f".{self.storage_path.name}.", suffix=".tmp", dir=self.storage_path.parent)
             try:
-                os.fchmod(fd, 0o600)
+                if hasattr(os, "fchmod"):
+                    os.fchmod(fd, 0o600)
+                elif os.name == "nt":
+                    # Windows ACL inheritance is provided by the selected data
+                    # directory; chmod keeps the file writable for the owner.
+                    os.chmod(temp_name, 0o600)
                 with os.fdopen(fd, "wb") as stream:
                     stream.write(raw)
                     stream.flush()
@@ -124,14 +130,38 @@ class MemoryManager:
                 name: self._relevant(getattr(self, name), query, limit) for name in BUCKETS
             }}
 
+    def _is_stale(self, item: dict[str, Any]) -> bool:
+        if (
+            item.get("version_status") == "STALE"
+            or item.get("source_status") == "STALE"
+            or item.get("memory_status") == "STALE"
+        ):
+            return True
+        memory_id = item.get("memory_id")
+        registry = self.version_registry
+        if isinstance(memory_id, str) and registry is not None:
+            current = registry.current_records().get(memory_id)
+            return isinstance(current, dict) and current.get("status") == "STALE"
+        return False
+
+    def retrieve_history(self, bucket: str | None = None) -> dict[str, Any]:
+        """Return retained records, including stale versions, for audit review."""
+        with self._lock:
+            if bucket is not None:
+                if bucket not in BUCKETS:
+                    raise ValueError("unknown memory bucket")
+                return {bucket: list(getattr(self, bucket))}
+            return {name: list(getattr(self, name)) for name in BUCKETS}
+
     def _relevant(self, items: list[dict[str, Any]], query: str, limit: int) -> list[dict[str, Any]]:
-        if not items or limit == 0:
+        active_items = [item for item in items if not self._is_stale(item)]
+        if not active_items or limit == 0:
             return []
         words = self._tokens(query)
         if not words:
-            return list(items[-limit:])
+            return list(active_items[-limit:])
         scored = []
-        for index, item in enumerate(items):
+        for index, item in enumerate(active_items):
             text = json.dumps(item, ensure_ascii=False, default=str).lower()
             scored.append((len(words.intersection(self._tokens(text))), index, item))
         scored.sort(key=lambda row: (row[0], row[1]), reverse=True)
