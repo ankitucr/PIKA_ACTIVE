@@ -270,8 +270,8 @@ async def _handle_command(runtime: PIKALiveRuntime, line: str) -> bool:
             "verified_self_improvement": result.get("verified_self_improvement"),
             "verified_patch_pipeline": result.get("verified_patch_pipeline"),
             "evolution_dashboard": result.get("evolution_dashboard"),
-            "synthesis_mode": runtime.verified_patch_pipeline.synthesis_mode,
-            "external_ai_bypassed": runtime.verified_patch_pipeline.external_ai_bypassed,
+            "synthesis_mode": getattr(getattr(runtime, "verified_patch_pipeline", None), "synthesis_mode", None),
+            "external_ai_bypassed": getattr(getattr(runtime, "verified_patch_pipeline", None), "external_ai_bypassed", None),
             "capability_pipeline": result.get("capability_pipeline"),
             "live_analysis": result.get("live_analysis"),
         }, limit=30000)
