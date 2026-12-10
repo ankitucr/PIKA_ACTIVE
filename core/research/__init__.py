@@ -60,10 +60,18 @@ class PublicResearchIngestor:
         knowledge = self.root / "PIKA_KNOWLEDGE"
         if knowledge.is_symlink():
             raise ValueError("PIKA_KNOWLEDGE symlink rejected")
+        knowledge_existed = knowledge.exists()
+        knowledge.mkdir(parents=True, exist_ok=True)
+        from core.phase36.learning_admission import _secure_directory
+        if not _secure_directory(knowledge, existed_before=knowledge_existed):
+            raise ValueError("PIKA_KNOWLEDGE must have the existing owner-only security boundary")
         research_dir = knowledge / "research"
-        research_dir.mkdir(parents=True, exist_ok=True)
         if research_dir.is_symlink():
             raise ValueError("research storage symlink rejected")
+        research_existed = research_dir.exists()
+        research_dir.mkdir(parents=True, exist_ok=True)
+        if not _secure_directory(research_dir, existed_before=research_existed):
+            raise ValueError("research storage must have an owner-only ACL")
         target = research_dir / (document.sha256 + ".json")
         if target.exists() and target.is_symlink():
             raise ValueError("research record symlink rejected")
