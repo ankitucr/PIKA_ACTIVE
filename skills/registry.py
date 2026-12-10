@@ -45,33 +45,47 @@ class SkillRegistry:
         del self.skills[name]
         return True
 
-    def _active_for_reuse(self, skill: Skill) -> bool:
-        if (
-            skill.version_status == "STALE"
-            or skill.status in {"STALE", "ARCHIVED", "ROLLED_BACK"}
-            or skill.trusted_for_reuse is False
-            or skill.execution_allowed is False
-        ):
-            return False
+    def _version_record(self, skill: Skill) -> dict[str, Any] | None:
         memory_id = skill.metadata.get("memory_id") if isinstance(skill.metadata, dict) else None
         if isinstance(memory_id, str) and self.version_registry is not None:
             current = self.version_registry.current_records().get(memory_id)
-            if isinstance(current, dict) and current.get("status") == "STALE":
+            return current if isinstance(current, dict) else None
+        return None
+
+    def _active_for_reuse(self, skill: Skill) -> bool:
+        version = self._version_record(skill)
+        if version is not None:
+            # Registry state wins over a projected stale marker after explicit
+            # revalidation. Other lifecycle and trust constraints still apply.
+            if version.get("status") != "ACTIVE":
                 return False
+            if skill.status in {"ARCHIVED", "ROLLED_BACK"}:
+                return False
+        elif (
+            skill.version_status == "STALE"
+            or skill.status in {"STALE", "ARCHIVED", "ROLLED_BACK"}
+        ):
+            return False
+        if skill.trusted_for_reuse is False or skill.execution_allowed is False:
+            return False
         return True
 
     def mark_stale(self, changed_files: dict[str, str], version_registry: Any) -> dict[str, Any]:
+        self.version_registry = version_registry
         stale_ids = version_registry.detect_stale(changed_files)
         marked = version_registry.mark_stale(stale_ids)
         stale_set = set(stale_ids)
-        changed = []
-        for skill in self.skills.values():
-            memory_id = skill.metadata.get("memory_id") if isinstance(skill.metadata, dict) else None
-            if memory_id in stale_set:
-                skill.version_status = "STALE"
-                skill.status = "STALE"
-                skill.trusted_for_reuse = False
-                changed.append(skill.name)
+        changed = [
+            skill.name
+            for skill in self.skills.values()
+            if (
+                isinstance(skill.metadata, dict)
+                and skill.metadata.get("memory_id") in stale_set
+            )
+        ]
+        # Do not overwrite the Skill's original trust/lifecycle fields. The
+        # append-only version registry is the source of truth, so revalidation
+        # can restore the prior eligibility without reconstructing the Skill.
         return {"detected": stale_ids, "marked": marked, "skills_marked_stale": changed}
 
     def get(self, name: str) -> Skill:
@@ -138,7 +152,11 @@ class SkillRegistry:
                 "tools": skill.tool_names,
                 "status": skill.status,
                 "source_sha256": skill.source_sha256,
-                "version_status": skill.version_status,
+                "version_status": (
+                    self._version_record(skill).get("status")
+                    if self._version_record(skill) is not None
+                    else skill.version_status
+                ),
                 "trusted_for_reuse": skill.trusted_for_reuse,
                 "execution_allowed": skill.execution_allowed,
                 "metadata": dict(skill.metadata),

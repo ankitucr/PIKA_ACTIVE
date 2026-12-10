@@ -63,13 +63,26 @@ class SkillPromotionManager:
         except (OSError, ValueError):
             return {"success": False, "status": "BLOCKED", "error": "candidate_source_path_invalid"}
         memory_id = f"workflow-skill:{name}"
-        pin = self.version_registry.pin_source(memory_id, {
+        source_record = {
             "path": relative,
             "sha256": source_sha,
             "trust_status": "UNVERIFIED",
             "evidence_status": "STATIC_REPLAY_AND_SHADOW_VERIFIED",
             "symbol": "run",
-        })
+        }
+        current_pin = self.version_registry.current_records().get(memory_id)
+        try:
+            if isinstance(current_pin, dict) and current_pin.get("status") == "STALE":
+                pin = self.version_registry.revalidate(memory_id, source_record)
+            else:
+                pin = self.version_registry.pin_source(memory_id, source_record)
+        except (OSError, TypeError, ValueError, KeyError) as exc:
+            return {
+                "success": False,
+                "status": "BLOCKED",
+                "error": "source_version_pin_failed",
+                "error_type": type(exc).__name__,
+            }
         registry_skill = Skill(
             name=name,
             description=str(skill.get("description") or "Deterministic shadow workflow skill"),

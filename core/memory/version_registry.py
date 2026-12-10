@@ -111,6 +111,14 @@ class MemoryVersionRegistry:
                 continue
             kind = event.get("event")
             if kind in {"PINNED", "REVALIDATED"}:
+                # A new PINNED event must never revive a stale identity. Only
+                # the explicit REVALIDATED transition may do that.
+                if (
+                    kind == "PINNED"
+                    and memory_id in current
+                    and current[memory_id].get("status") == "STALE"
+                ):
+                    continue
                 current[memory_id] = {
                     "memory_id": memory_id,
                     "source": dict(event.get("source") or {}),
@@ -136,14 +144,31 @@ class MemoryVersionRegistry:
     def pin_source(self, memory_id: str, source: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(memory_id, str) or not memory_id.strip() or len(memory_id) > 256:
             raise ValueError("memory_id must be non-empty text of at most 256 characters")
+        key = memory_id.strip()
         normalized = self._source_record(source)
+        existing = self.current_records().get(key)
+        if existing is not None:
+            if existing.get("status") == "STALE":
+                raise MemoryVersionError(
+                    "stale memory must pass through explicit revalidate() before reuse"
+                )
+            if existing.get("source") == normalized:
+                return {
+                    "memory_id": key,
+                    "status": "ACTIVE",
+                    "source": normalized,
+                    "already_pinned": True,
+                }
+            raise MemoryVersionError(
+                "memory_id already has an active source pin; use revalidate() for a new version"
+            )
         self._append({
             "event": "PINNED",
-            "memory_id": memory_id.strip(),
+            "memory_id": key,
             "source": normalized,
             "status": "ACTIVE",
         })
-        return {"memory_id": memory_id.strip(), "status": "ACTIVE", "source": normalized}
+        return {"memory_id": key, "status": "ACTIVE", "source": normalized, "already_pinned": False}
 
     @staticmethod
     def _changed_map(changed_files: dict[str, str]) -> dict[str, str]:

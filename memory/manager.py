@@ -131,18 +131,19 @@ class MemoryManager:
             }}
 
     def _is_stale(self, item: dict[str, Any]) -> bool:
-        if (
-            item.get("version_status") == "STALE"
-            or item.get("source_status") == "STALE"
-            or item.get("memory_status") == "STALE"
-        ):
-            return True
         memory_id = item.get("memory_id")
         registry = self.version_registry
         if isinstance(memory_id, str) and registry is not None:
             current = registry.current_records().get(memory_id)
-            return isinstance(current, dict) and current.get("status") == "STALE"
-        return False
+            if isinstance(current, dict):
+                # The explicit version registry is authoritative: a successful
+                # revalidation supersedes an older STALE marker on the projection.
+                return current.get("status") == "STALE"
+        return (
+            item.get("version_status") == "STALE"
+            or item.get("source_status") == "STALE"
+            or item.get("memory_status") == "STALE"
+        )
 
     def retrieve_history(self, bucket: str | None = None) -> dict[str, Any]:
         """Return retained records, including stale versions, for audit review."""
