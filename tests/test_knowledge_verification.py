@@ -168,3 +168,45 @@ def test_experiment_executes_only_through_configured_bounded_runner(tmp_path):
     assert result["admitted"] is False
     assert result["trust"] == "UNVERIFIED_LOCAL"
     assert governor.entered == 0
+
+
+class FakePlanner:
+    def __init__(self, module):
+        self.module = module
+
+    def plan(self, repository, target):
+        assert repository == "owner/repo"
+        assert target == "src/target.py"
+        return {
+            "success": True,
+            "test_selection": {
+                "trust": "UNVERIFIED_STATIC_TEST_SELECTION",
+                "commit": "fixture-commit",
+                "modules": [self.module],
+            },
+        }
+
+
+def test_native_test_impact_planner_selection_is_hash_pinned(tmp_path):
+    planned = tmp_path / "data" / "github_code_corpus" / "owner" / "repo" / "tests" / "test_probe.py"
+    planned.parent.mkdir(parents=True)
+    planned.write_bytes(b"def test_probe():\\n    assert 3 * 3 == 9\\n")
+    digest = hashlib.sha256(planned.read_bytes()).hexdigest()
+    planner = FakePlanner({"path": "tests/test_probe.py", "sha256": digest, "module_entity": "test_probe"})
+    orchestrator = KnowledgeVerificationOrchestrator(tmp_path, test_impact_planner=planner)
+    created = orchestrator.create_experiment({
+        "claim_id": "planner-claim",
+        "statement": "A native planner-selected contract has a pinned fixture test.",
+        "status": CLAIM_STATUS,
+        "source_sha256": _sha("fixture source document"),
+        "repository": "owner/repo",
+        "target": "src/target.py",
+    })
+    assert created["test_specs"] == [{
+        "path": "data/github_code_corpus/owner/repo/tests/test_probe.py",
+        "sha256": digest,
+        "source": "native_test_impact_planner",
+        "repository": "owner/repo",
+        "commit": "fixture-commit",
+        "module_entity": "test_probe",
+    }]
