@@ -17,9 +17,17 @@ class SkillPromotionManager:
         self.project_root = Path(project_root).expanduser().resolve()
 
     def promote(self, skill: dict[str, Any]) -> dict[str, Any]:
-        validation = skill.get("validation", {})
-        shadow = skill.get("shadow_report", {})
-        if validation.get("valid") is not True or shadow.get("success") is not True or shadow.get("equivalent") is not True:
+        if not isinstance(skill, dict):
+            return {"success": False, "status": "BLOCKED", "error": "skill_must_be_a_dictionary"}
+        validation = skill.get("validation")
+        shadow = skill.get("shadow_report")
+        if (
+            not isinstance(validation, dict)
+            or not isinstance(shadow, dict)
+            or validation.get("valid") is not True
+            or shadow.get("success") is not True
+            or shadow.get("equivalent") is not True
+        ):
             return {"success": False, "status": "BLOCKED", "error": "validation_and_equivalent_shadow_run_required"}
         name = skill["name"]
         source = skill.get("source")
@@ -34,6 +42,7 @@ class SkillPromotionManager:
             or validation_source_sha != source_sha
             or shadow_source_sha != source_sha
             or validation.get("replay_deterministic") is not True
+            or not isinstance(manifest, dict)
             or manifest.get("valid") is not True
         ):
             return {"success": False, "status": "BLOCKED", "error": "source_validation_or_shadow_binding_mismatch"}
@@ -43,13 +52,16 @@ class SkillPromotionManager:
         source_path = validation.get("tool_factory_path")
         if not isinstance(source_path, str):
             return {"success": False, "status": "BLOCKED", "error": "missing_candidate_source_path"}
-        candidate_path = Path(source_path)
-        if candidate_path.is_symlink():
-            return {"success": False, "status": "BLOCKED", "error": "candidate_source_is_symlink"}
-        resolved = candidate_path.resolve(strict=True)
-        relative = resolved.relative_to(self.project_root).as_posix()
-        if not resolved.is_file() or hashlib.sha256(resolved.read_bytes()).hexdigest() != source_sha:
-            return {"success": False, "status": "BLOCKED", "error": "candidate_source_hash_mismatch"}
+        try:
+            candidate_path = Path(source_path)
+            if candidate_path.is_symlink():
+                return {"success": False, "status": "BLOCKED", "error": "candidate_source_is_symlink"}
+            resolved = candidate_path.resolve(strict=True)
+            relative = resolved.relative_to(self.project_root).as_posix()
+            if not resolved.is_file() or hashlib.sha256(resolved.read_bytes()).hexdigest() != source_sha:
+                return {"success": False, "status": "BLOCKED", "error": "candidate_source_hash_mismatch"}
+        except (OSError, ValueError):
+            return {"success": False, "status": "BLOCKED", "error": "candidate_source_path_invalid"}
         memory_id = f"workflow-skill:{name}"
         pin = self.version_registry.pin_source(memory_id, {
             "path": relative,
@@ -75,7 +87,13 @@ class SkillPromotionManager:
                 "shadow_equivalent": True,
             },
         )
-        self.registry.register(registry_skill)
+        try:
+            self.registry.register(registry_skill)
+        except Exception:
+            self.version_registry.mark_stale(
+                [memory_id], reason="workflow_skill_registry_registration_failed"
+            )
+            return {"success": False, "status": "BLOCKED", "error": "registry_registration_failed"}
         skill["promotion"] = {
             "success": True,
             "status": "PROMOTED_SHADOW_ONLY",
