@@ -34,12 +34,20 @@ def _safe_output_tail(output: Any) -> str:
 _IGNORE = shutil.ignore_patterns("__pycache__", ".git", ".venv", ".pytest_cache", "*.pyc")
 _SITECUSTOMIZE = "\n".join([
     "import socket",
+    "import os",
     "def _blocked(*a, **k):",
     "    raise OSError('network disabled in PIKA local runner')",
     "socket.socket.connect = _blocked",
     "socket.socket.connect_ex = _blocked",
     "socket.create_connection = _blocked",
     "socket.getaddrinfo = _blocked",
+    "if os.environ.get('PIKA_TRACE_MEMORY') == '1':",
+    "    import atexit, tracemalloc",
+    "    tracemalloc.start()",
+    "    def _pika_emit_peak_memory():",
+    "        _current, _peak = tracemalloc.get_traced_memory()",
+    "        print('__PIKA_TRACE_PEAK_MEMORY_BYTES__=' + str(_peak), flush=True)",
+    "    atexit.register(_pika_emit_peak_memory)",
     "",
 ])
 
@@ -126,10 +134,13 @@ def _record(ev: dict[str, Any], knowledge_dir: Any) -> None:
 
 
 def run_candidate(source_dir: Any, argv: Any, *, timeout: int = 120, python: Any = None,
-                  mem_mb: int = 1024, knowledge_dir: Any = None, record: bool = True) -> dict[str, Any]:
+                  mem_mb: int = 1024, knowledge_dir: Any = None, record: bool = True,
+                  profile_memory: bool = False) -> dict[str, Any]:
     _validate_argv(argv)
     if isinstance(timeout, bool) or not isinstance(timeout, int) or not 1 <= timeout <= 900:
         raise ValueError("timeout must be between 1 and 900 seconds.")
+    if not isinstance(profile_memory, bool):
+        raise ValueError("profile_memory must be a boolean.")
     src = Path(source_dir).resolve()
     if not src.is_dir():
         raise ValueError("source_dir must be an existing directory.")
@@ -148,6 +159,8 @@ def run_candidate(source_dir: Any, argv: Any, *, timeout: int = 120, python: Any
         env = {k: os.environ[k] for k in _KEEP_ENV if k in os.environ}
         env.update(HOME=str(tmp / "home"), TMPDIR=str(tmp / "tmp"), PYTHONPATH=str(tmp / "site"),
                    PYTHONDONTWRITEBYTECODE="1", PYTHONHASHSEED="0", PIKA_LOCAL_RUNNER="1")
+        if profile_memory:
+            env["PIKA_TRACE_MEMORY"] = "1"
 
         started = time.perf_counter()
         timed_out = False
@@ -166,6 +179,8 @@ def run_candidate(source_dir: Any, argv: Any, *, timeout: int = 120, python: Any
             out, _ = proc.communicate()
         duration = round(time.perf_counter() - started, 3)
         out = out or ""
+        memory_matches = re.findall(r"__PIKA_TRACE_PEAK_MEMORY_BYTES__=(\d+)", out)
+        peak_memory_bytes = int(memory_matches[-1]) if memory_matches else None
 
         after = _tree_hashes(work)
         # Detect changed, deleted, AND newly created files in the staged copy.
@@ -189,6 +204,8 @@ def run_candidate(source_dir: Any, argv: Any, *, timeout: int = 120, python: Any
             "tests_failed": _count(r"(\d+) failed", out),
             "tests_errors": _count(r"(\d+) error", out),
             "duration_s": duration,
+            "peak_memory_bytes": peak_memory_bytes,
+            "memory_profiled": peak_memory_bytes is not None,
             "argv": list(argv),
             "source_hashes": before,
             "tree_sha256": hashlib.sha256(json.dumps(before, sort_keys=True).encode()).hexdigest(),

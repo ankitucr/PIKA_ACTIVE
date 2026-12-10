@@ -43,6 +43,8 @@ class ResultAttestedCandidateExperimentEngine:
     def _summarize(runs: list[dict[str, Any]]) -> dict[str, Any]:
         outcomes = [item['outcome'] for item in runs]
         durations = [item['duration_s'] for item in runs]
+        ordered_durations = sorted(durations)
+        p95_index = min(len(ordered_durations) - 1, max(0, math.ceil(len(ordered_durations) * 0.95) - 1))
         return {
             'run_count': len(runs),
             'passed_runs': outcomes.count('PASSED'),
@@ -50,6 +52,7 @@ class ResultAttestedCandidateExperimentEngine:
             'outcomes': {name: outcomes.count(name) for name in sorted(set(outcomes))},
             'all_passed': bool(runs) and all(value == 'PASSED' for value in outcomes),
             'median_duration_s': round(statistics.median(durations), 6),
+            'p95_duration_s': round(ordered_durations[p95_index], 6),
             'median_tests_passed': int(statistics.median([item['result']['tests_passed'] for item in runs])),
             'median_tests_failed': int(statistics.median([item['result']['tests_failed'] for item in runs])),
             'median_tests_errors': int(statistics.median([item['result']['tests_errors'] for item in runs])),
@@ -197,9 +200,41 @@ class ResultAttestedCandidateExperimentEngine:
         candidate_summary = self._summarize(runs['candidate'])
         threshold = float(performance_threshold)
         decision = self._decision(baseline_summary, candidate_summary, repetitions, threshold)
+        from .fitness import EvolutionFitnessGate
+        fitness_gate = EvolutionFitnessGate().evaluate(
+            {
+                'pass_rate': baseline_summary['passed_runs'] / max(1, baseline_summary['run_count']),
+                'regression_count': baseline_summary['median_tests_failed'] + baseline_summary['median_tests_errors'],
+                'latency_ms': baseline_summary['median_duration_s'] * 1000.0,
+                'p95_latency_ms': baseline_summary['p95_duration_s'] * 1000.0,
+            },
+            {
+                'pass_rate': candidate_summary['passed_runs'] / max(1, candidate_summary['run_count']),
+                'regression_count': candidate_summary['median_tests_failed'] + candidate_summary['median_tests_errors'],
+                'latency_ms': candidate_summary['median_duration_s'] * 1000.0,
+                'p95_latency_ms': candidate_summary['p95_duration_s'] * 1000.0,
+            },
+        )
+        baseline_metrics = {
+            'pass_rate': baseline_summary['passed_runs'] / max(1, baseline_summary['run_count']),
+            'regression_count': baseline_summary['median_tests_failed'] + baseline_summary['median_tests_errors'],
+            'latency_ms': baseline_summary['median_duration_s'] * 1000.0,
+            'p95_latency_ms': baseline_summary['p95_duration_s'] * 1000.0,
+            'peak_memory_bytes': None,
+        }
+        candidate_metrics = {
+            'pass_rate': candidate_summary['passed_runs'] / max(1, candidate_summary['run_count']),
+            'regression_count': candidate_summary['median_tests_failed'] + candidate_summary['median_tests_errors'],
+            'latency_ms': candidate_summary['median_duration_s'] * 1000.0,
+            'p95_latency_ms': candidate_summary['p95_duration_s'] * 1000.0,
+            'peak_memory_bytes': None,
+        }
+        fitness_gate['baseline_metrics'] = baseline_metrics
+        fitness_gate['candidate_metrics'] = candidate_metrics
         experiment_id = uuid.uuid4().hex
         report = {
             'schema': 'pika.phase37.result-attested-experiment.v1',
+            'fitness_gate': fitness_gate,
             'experiment_id': experiment_id,
             'candidate_id': candidate_id,
             'target': metadata['target'],
@@ -234,6 +269,26 @@ class ResultAttestedCandidateExperimentEngine:
         report_path = report_dir / f'{experiment_id}.json'
         _json_write(report_path, report)
         report_sha256 = hashlib.sha256(report_path.read_bytes()).hexdigest()
+        try:
+            from .dashboard_report import EvolutionDashboardReport
+            from .risk_classifier import EvolutionRiskClassifier
+            test_manifest_hash = _manifest_sha256(expected_tests)
+            risk = EvolutionRiskClassifier().classify([{'path': metadata['target']}])
+            EvolutionDashboardReport(self.engine.knowledge).record_candidate(
+                candidate_hash=metadata['candidate_sha256'],
+                test_manifest_hash=test_manifest_hash,
+                fitness_report=fitness_gate,
+                risk_classification=risk,
+                attestation_report={
+                    'evidence_class': 'INDEPENDENT_OS_RESULT_ATTESTATION',
+                    'decision': decision,
+                    'report_sha256': report_sha256,
+                    'attestation_schema': report['attestation_schema'],
+                },
+            )
+        except Exception:
+            # Dashboard persistence cannot alter the attested experiment decision.
+            pass
         self.engine.ledger.append('phase37_candidate_result_attested', {
             'experiment_id': experiment_id,
             'candidate_id': candidate_id,

@@ -66,6 +66,8 @@ class ResultAttestedCapabilityEvaluator:
     def _summary(runs: list[dict[str, Any]]) -> dict[str, Any]:
         outcomes = [item["outcome"] for item in runs]
         durations = [item["duration_s"] for item in runs]
+        ordered_durations = sorted(durations)
+        p95_index = min(len(ordered_durations) - 1, max(0, math.ceil(len(ordered_durations) * 0.95) - 1))
         return {
             "run_count": len(runs),
             "passed_runs": outcomes.count("PASSED"),
@@ -73,6 +75,7 @@ class ResultAttestedCapabilityEvaluator:
             "all_passed": bool(runs) and all(item == "PASSED" for item in outcomes),
             "outcomes": {name: outcomes.count(name) for name in sorted(set(outcomes))},
             "median_duration_s": sorted(durations)[len(durations) // 2],
+            "p95_duration_s": ordered_durations[p95_index],
             "runs": runs,
         }
 
@@ -290,8 +293,24 @@ class ResultAttestedCapabilityEvaluator:
         else:
             decision = "NO_VERIFIED_CAPABILITY_IMPROVEMENT_RESULT_ATTESTED"
 
+        from .fitness import EvolutionFitnessGate
+        fitness_gate = EvolutionFitnessGate().evaluate(
+            {
+                "pass_rate": baseline["passed_runs"] / max(1, baseline["run_count"]),
+                "regression_count": baseline["failed_runs"],
+                "latency_ms": baseline["median_duration_s"] * 1000.0,
+                "p95_latency_ms": baseline["p95_duration_s"] * 1000.0,
+            },
+            {
+                "pass_rate": candidate["passed_runs"] / max(1, candidate["run_count"]),
+                "regression_count": candidate["failed_runs"],
+                "latency_ms": candidate["median_duration_s"] * 1000.0,
+                "p95_latency_ms": candidate["p95_duration_s"] * 1000.0,
+            },
+        )
         report = {
             "schema": "pika.phase50.capability-delta.v1",
+            "fitness_gate": fitness_gate,
             "evaluation_id": uuid.uuid4().hex,
             "bundle_id": bundle_id,
             "bundle_manifest_sha256": manifest_sha,

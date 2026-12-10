@@ -38,15 +38,26 @@ def _now() -> str:
 class NativeCognitionEngine:
     """One native task interface for PIKA's existing Brain."""
 
-    def __init__(self, root: str | Path | None = None) -> None:
+    def __init__(
+        self,
+        root: str | Path | None = None,
+        *,
+        uncertainty_ledger=None,
+    ) -> None:
         self.root = Path(root or Path(__file__).resolve().parents[1]).expanduser().resolve()
         self.data = self.root / "data"
         self.data.mkdir(parents=True, exist_ok=True)
         self.analyzer = NativeCodeAnalyzer()
         self.improvement_hypotheses = NativeImprovementHypothesisEngine()
         self.capability_bundles = NativeCapabilityBundleEngine(self.root / "PIKA_KNOWLEDGE", project_root=self.root)
-        self.reasoning = NativeReasoningEngine()
-        self.reasoner = NativeSymbolicReasoningEngine()
+        if uncertainty_ledger is None:
+            from core.self_awareness.uncertainty_ledger import UncertaintyLedger
+            uncertainty_ledger = UncertaintyLedger(
+                self.root / "PIKA_KNOWLEDGE" / "UNCERTAINTY_LEDGER.jsonl"
+            )
+        self.uncertainty_ledger = uncertainty_ledger
+        self.reasoning = NativeReasoningEngine(uncertainty_ledger=uncertainty_ledger)
+        self.reasoner = NativeSymbolicReasoningEngine(uncertainty_ledger=uncertainty_ledger)
         self.code_graph = NativeKnowledgeGraphAdapter(self.root, reasoning_engine=self.reasoning)
         self.code_proof_query = NativeCodeProofQuery(self.code_graph)
         self.code_impact = NativeCodeImpactAnalyzer(self.code_graph)

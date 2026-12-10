@@ -59,6 +59,12 @@ def _print_status(runtime: PIKALiveRuntime) -> None:
     print("Inference backend:", data.get("provider", {}).get("name", "none"))
     print("External LLM/API calls: DISABLED")
     print("Memory:", data.get("memory"))
+    print("Self-awareness:", data.get("self_awareness"))
+    print("Capability map:", data.get("capability_map"))
+    print("Uncertainty:", data.get("uncertainty"))
+    print("Resource governor:", data.get("resource_governor"))
+    print("Synthesis mode:", runtime.verified_patch_pipeline.synthesis_mode)
+    print("External AI bypassed:", runtime.verified_patch_pipeline.external_ai_bypassed)
     print("Ledger valid:", data.get("ledger", {}).get("valid"))
     print("Python files inventoried:", data.get("python_file_count"))
     from core.native_cognition import NativeCognitionEngine
@@ -105,7 +111,9 @@ PIKA LIVE COMMANDS
                                  Create a new scoped workspace file
   /pc sandbox.tests --sources a.py,b.py --tests tests/test_x.py --acknowledge-untrusted-sandbox
                                  Run explicit tests locally; result remains UNVERIFIED_LOCAL
-  /evolve                        Run observe -> reflect -> plan now
+  /evolve                        Run observe -> reflect -> native TDD synthesis loop
+  /approve <candidate_id>        Bind review to exact Phase 60 evidence hashes
+  /dashboard                     Show persisted verified evolution and fitness history
   /attestor-verify               Verify the configured global attestor deployment
   /self-analyze                  Analyze PIKA source and build improvement queue
   /learn <owner/repo>            Learn source structure from a GitHub repository
@@ -238,6 +246,14 @@ async def _handle_command(runtime: PIKALiveRuntime, line: str) -> bool:
     elif command == "/attestor-verify":
         result = await asyncio.to_thread(runtime.verify_attestor_deployment)
         _dump(result, limit=12000)
+    elif command == "/approve":
+        if len(parts) != 2:
+            print("Usage: /approve <candidate_id>")
+        else:
+            result = await asyncio.to_thread(runtime.handle_approval, parts[1])
+            _dump(result, limit=12000)
+    elif command == "/dashboard":
+        _dump(runtime.dashboard_report(), limit=16000)
     elif command == "/evolve":
         print("[PIKA] Running evolution cycle...")
         result = await asyncio.to_thread(runtime.evolve)
@@ -246,7 +262,16 @@ async def _handle_command(runtime: PIKALiveRuntime, line: str) -> bool:
             "inventory": result.get("inventory"),
             "reflection": result.get("reflection"),
             "plan": result.get("plan"),
+            "self_awareness": result.get("self_awareness"),
+            "capability_map": result.get("capability_map"),
+            "uncertainty": result.get("uncertainty"),
+            "resource_governor": result.get("resource_governor"),
+            "resource_throttle": result.get("resource_throttle"),
             "verified_self_improvement": result.get("verified_self_improvement"),
+            "verified_patch_pipeline": result.get("verified_patch_pipeline"),
+            "evolution_dashboard": result.get("evolution_dashboard"),
+            "synthesis_mode": runtime.verified_patch_pipeline.synthesis_mode,
+            "external_ai_bypassed": runtime.verified_patch_pipeline.external_ai_bypassed,
             "capability_pipeline": result.get("capability_pipeline"),
             "live_analysis": result.get("live_analysis"),
         }, limit=30000)
@@ -320,7 +345,16 @@ async def _handle_command(runtime: PIKALiveRuntime, line: str) -> bool:
     elif command == "/inspect":
         print("[PIKA] Read-only architecture inspection. Project code is not imported or executed.")
         result = await asyncio.to_thread(runtime.inspect_architecture)
-        _dump({"source_summary": result.get("source_summary"), "capabilities": result.get("capabilities"), "findings": result.get("findings"), "proposals": result.get("proposals"), "governance": result.get("governance")}, limit=12000)
+        _dump({
+            "source_summary": result.get("source_summary"),
+            "capabilities": result.get("capabilities"),
+            "findings": result.get("findings"),
+            "proposals": result.get("proposals"),
+            "governance": result.get("governance"),
+            "self_awareness": result.get("self_awareness"),
+            "capability_map": result.get("capability_map"),
+            "uncertainty": result.get("uncertainty"),
+        }, limit=16000)
     elif command == "/candidates":
         _print_candidates(runtime)
     elif command == "/candidate" and len(parts) == 2:
