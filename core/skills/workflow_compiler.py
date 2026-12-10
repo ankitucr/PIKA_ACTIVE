@@ -33,7 +33,8 @@ class WorkflowSkillCompiler:
     ) -> None:
         self.root = Path(project_root).expanduser().resolve()
         self.knowledge = self.root / "PIKA_KNOWLEDGE"
-        self.knowledge.mkdir(parents=True, exist_ok=True)
+        # ToolFactory owns creation of its private candidate directory and
+        # applies the repository's existing owner-only storage policy.
         self.memory = memory_manager or MemoryManager(self.root / "data" / "memory.json")
         self.version_registry = MemoryVersionRegistry(self.memory, root=self.root)
         self.registry = registry or SkillRegistry(version_registry=self.version_registry)
