@@ -108,6 +108,11 @@ PIKA LIVE COMMANDS
   /dashboard                     Show persisted verified evolution and fitness history
   /self-analyze                  Analyze PIKA source and build improvement queue
   /learn <owner/repo>            Learn source structure from a GitHub repository
+  /research <url-or-file>         Ingest public RFC, paper or technical document
+  /research-claims [limit]        List persisted, unverified research claims
+  /research-experiment <claim_id> Create a bounded experiment plan for a claim
+  /research-execute <experiment_id>
+                                 Execute only through existing experiment runners
   /knowledge <terms>             Search the native code-knowledge index
   /goals                         Show current evidence-based goals
   /memory                        Show persistent memory counts
@@ -255,6 +260,40 @@ async def _handle_command(runtime: PIKALiveRuntime, line: str) -> bool:
             from core.native_cognition import NativeCognitionEngine
             result = await asyncio.to_thread(NativeCognitionEngine(runtime.root).learn_repositories, parts[1:])
             _dump(result, limit=12000)
+    elif command == "/research":
+        if len(parts) < 2:
+            print("Usage: /research <url-or-local-file> [--type auto|rfc|paper|technical]")
+        else:
+            source = parts[1]
+            source_type = "auto"
+            if "--type" in parts:
+                type_index = parts.index("--type")
+                if type_index + 1 >= len(parts):
+                    print("Usage: /research <url-or-local-file> --type <auto|rfc|paper|technical>")
+                    return True
+                source_type = parts[type_index + 1]
+            result = await asyncio.to_thread(runtime.ingest_public_research, source, source_type)
+            _dump(result, limit=16000)
+    elif command == "/research-claims":
+        raw_limit = parts[1] if len(parts) > 1 else "20"
+        try:
+            limit = int(raw_limit)
+            result = await asyncio.to_thread(runtime.list_research_claims, limit)
+        except ValueError:
+            result = {"success": False, "error": "limit must be an integer"}
+        _dump(result, limit=16000)
+    elif command == "/research-experiment":
+        if len(parts) != 2:
+            print("Usage: /research-experiment <claim_id>")
+        else:
+            result = await asyncio.to_thread(runtime.create_research_experiment, parts[1])
+            _dump(result, limit=16000)
+    elif command == "/research-execute":
+        if len(parts) != 2:
+            print("Usage: /research-execute <experiment_id>")
+        else:
+            result = await asyncio.to_thread(runtime.execute_research_experiment, parts[1])
+            _dump(result, limit=16000)
     elif command == "/knowledge":
         if len(parts) < 2:
             print("Usage: /knowledge search terms")
