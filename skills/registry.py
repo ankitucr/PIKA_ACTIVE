@@ -24,8 +24,9 @@ class SkillRegistry:
     Tools provide the concrete operations.
     """
 
-    def __init__(self):
+    def __init__(self, version_registry=None):
         self.skills: dict[str, Skill] = {}
+        self.version_registry = version_registry
 
     def register(self, skill: Skill) -> None:
         if skill.name in self.skills:
@@ -44,14 +45,20 @@ class SkillRegistry:
         del self.skills[name]
         return True
 
-    @staticmethod
-    def _active_for_reuse(skill: Skill) -> bool:
-        return (
-            skill.version_status != "STALE"
-            and skill.status not in {"STALE", "ARCHIVED", "ROLLED_BACK"}
-            and skill.trusted_for_reuse is not False
-            and skill.execution_allowed is not False
-        )
+    def _active_for_reuse(self, skill: Skill) -> bool:
+        if (
+            skill.version_status == "STALE"
+            or skill.status in {"STALE", "ARCHIVED", "ROLLED_BACK"}
+            or skill.trusted_for_reuse is False
+            or skill.execution_allowed is False
+        ):
+            return False
+        memory_id = skill.metadata.get("memory_id") if isinstance(skill.metadata, dict) else None
+        if isinstance(memory_id, str) and self.version_registry is not None:
+            current = self.version_registry.current_records().get(memory_id)
+            if isinstance(current, dict) and current.get("status") == "STALE":
+                return False
+        return True
 
     def mark_stale(self, changed_files: dict[str, str], version_registry: Any) -> dict[str, Any]:
         stale_ids = version_registry.detect_stale(changed_files)

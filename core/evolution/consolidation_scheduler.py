@@ -37,6 +37,7 @@ class ConsolidationScheduler:
         self.evidence_verifier = evidence_verifier
         self._wake_count = 0
         self._version_summary = {"pinned": 0, "stale": 0}
+        self.refresh_version_summary()
 
     def run_wake_cycle(self) -> dict[str, Any]:
         """Do only bounded counters and state snapshots; no file-tree scan or synthesis."""
@@ -61,9 +62,10 @@ class ConsolidationScheduler:
         return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
 
     def refresh_version_summary(self) -> dict[str, Any]:
+        summary = self.version_registry.summary()
         self._version_summary = {
-            "pinned": self.version_registry.summary()["pinned"],
-            "stale": self.version_registry.summary()["stale"],
+            "pinned": summary["pinned"],
+            "stale": summary["stale"],
         }
         return dict(self._version_summary)
 

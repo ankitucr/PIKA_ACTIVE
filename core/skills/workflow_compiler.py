@@ -34,10 +34,11 @@ class WorkflowSkillCompiler:
         self.root = Path(project_root).expanduser().resolve()
         self.knowledge = self.root / "PIKA_KNOWLEDGE"
         self.knowledge.mkdir(parents=True, exist_ok=True)
-        self.registry = registry or SkillRegistry()
         self.memory = memory_manager or MemoryManager(self.root / "data" / "memory.json")
-        self.strategy_weights = strategy_weight_manager or StrategyWeightManager(self.memory)
         self.version_registry = MemoryVersionRegistry(self.memory, root=self.root)
+        self.registry = registry or SkillRegistry(version_registry=self.version_registry)
+        self.registry.version_registry = self.version_registry
+        self.strategy_weights = strategy_weight_manager or StrategyWeightManager(self.memory)
         self.factory = ToolFactory(self.knowledge)
         self.validator = WorkflowValidator(self.factory)
         self.shadow_runner = ShadowRunner()

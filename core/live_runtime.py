@@ -104,7 +104,11 @@ class PIKALiveRuntime:
             resource_governor=self.resource_governor,
         )
         self.memory_manager.version_registry = self.version_registry
-        self.staging.version_registry = self.version_registry
+        try:
+            self.staging.version_registry = self.version_registry
+        except (AttributeError, TypeError):
+            # Test doubles and alternate staging adapters need not expose hooks.
+            pass
         try:
             self.evolution.memory_manager = self.memory_manager
             self.evolution.version_registry = self.version_registry
@@ -124,8 +128,11 @@ class PIKALiveRuntime:
             pass
         decision_engine = getattr(self.brain, "decision_engine", None)
         if decision_engine is not None:
-            decision_engine.strategy_weight_manager = self.strategy_weight_manager
-            decision_engine.version_registry = self.version_registry
+            try:
+                decision_engine.strategy_weight_manager = self.strategy_weight_manager
+                decision_engine.version_registry = self.version_registry
+            except (AttributeError, TypeError):
+                pass
         self.allow_external_synthesis = bool(
             allow_external_synthesis or os.getenv("PIKA_ENABLE_EXTERNAL_SYNTHESIS") == "1"
         )
@@ -1005,7 +1012,15 @@ class PIKALiveRuntime:
         *,
         reason: str = "source_hash_changed",
     ) -> dict[str, Any]:
-        return self.version_registry.invalidate_sources(changed_files, reason=reason)
+        registry = getattr(self, "version_registry", None)
+        if registry is None:
+            return {"status": "NOT_CONFIGURED", "detected": [], "marked": 0}
+        result = registry.invalidate_sources(changed_files, reason=reason)
+        scheduler = getattr(self, "consolidation_scheduler", None)
+        refresh = getattr(scheduler, "refresh_version_summary", None)
+        if callable(refresh):
+            refresh()
+        return result
 
     def handle_approval(self, candidate_id: str) -> dict[str, Any]:
         return self.approvals.handle_approval(candidate_id)
