@@ -142,7 +142,7 @@ def analyze_source(source: str, relative_path: str, *, repository: str = "", com
     return {
         "path": relative_path, "repository": repository, "commit": commit,
         "language": language, "parse_status": "structural_scan_complete",
-        "sha256": digest, "bytes": len(raw), "source_executed": False,
+        "sha256": digest, "bytes": len(raw), "source_executed": False, "parser_mode": "heuristic_regex",
         "symbols": _unique([item["name"] for item in symbols], MAX_SYMBOLS),
         "symbol_evidence": symbols,
         "imports": _unique(imports, MAX_IMPORTS),
