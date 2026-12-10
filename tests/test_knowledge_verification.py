@@ -100,7 +100,8 @@ def test_create_experiment_pins_test_and_source_hash_and_stages_candidate(tmp_pa
     (tmp_path / "sample.py").write_text("VALUE = 1\n", encoding="utf-8")
     engine = FakeExperimentEngine()
     orchestrator = KnowledgeVerificationOrchestrator(tmp_path, experiment_engine=engine)
-    created = orchestrator.create_experiment(_claim(tmp_path))
+    claim = _claim(tmp_path)
+    created = orchestrator.create_experiment(claim)
     assert created["success"] is True
     assert created["source_sha256"]
     assert created["candidate_id"] == "a" * 32
@@ -116,7 +117,8 @@ def test_resource_governor_blocks_execution(tmp_path):
     orchestrator = KnowledgeVerificationOrchestrator(
         tmp_path, experiment_engine=engine, resource_governor=governor
     )
-    created = orchestrator.create_experiment(_claim(tmp_path))
+    claim = _claim(tmp_path)
+    created = orchestrator.create_experiment(claim)
     result = orchestrator.execute_experiment(created["experiment_id"])
     assert result["status"] == "THROTTLED"
     assert governor.entered == 0
@@ -159,7 +161,8 @@ def test_experiment_executes_only_through_configured_bounded_runner(tmp_path):
     orchestrator = KnowledgeVerificationOrchestrator(
         tmp_path, experiment_engine=engine, resource_governor=governor
     )
-    created = orchestrator.create_experiment(_claim(tmp_path))
+    claim = _claim(tmp_path)
+    created = orchestrator.create_experiment(claim)
     result = orchestrator.execute_experiment(created["experiment_id"])
     assert result["status"] == "LOCAL_ONLY_UNVERIFIED"
     assert result["admitted"] is False
