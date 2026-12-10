@@ -283,10 +283,29 @@ async def _handle_command(runtime: PIKALiveRuntime, line: str) -> bool:
             result = {"success": False, "error": "limit must be an integer"}
         _dump(result, limit=16000)
     elif command == "/research-experiment":
-        if len(parts) != 2:
-            print("Usage: /research-experiment <claim_id>")
+        if len(parts) < 2:
+            print("Usage: /research-experiment <claim_id> [--repo owner/name --target source/path.py]")
         else:
-            result = await asyncio.to_thread(runtime.create_research_experiment, parts[1])
+            options = {}
+            index = 2
+            while index < len(parts):
+                option = parts[index]
+                if option not in {"--repo", "--target"} or index + 1 >= len(parts):
+                    options = {}
+                    break
+                options[option] = parts[index + 1]
+                index += 2
+            if options and set(options) != {"--repo", "--target"}:
+                result = {"success": False, "error": "--repo and --target must be supplied together"}
+            elif options:
+                result = await asyncio.to_thread(
+                    runtime.create_research_experiment, parts[1],
+                    repository=options["--repo"], target=options["--target"]
+                )
+            elif len(parts) == 2:
+                result = await asyncio.to_thread(runtime.create_research_experiment, parts[1])
+            else:
+                result = {"success": False, "error": "invalid research experiment options"}
             _dump(result, limit=16000)
     elif command == "/research-execute":
         if len(parts) != 2:

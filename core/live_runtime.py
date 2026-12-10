@@ -955,7 +955,13 @@ class PIKALiveRuntime:
     def _knowledge_verifier(self):
         from core.evolution.knowledge_verification import KnowledgeVerificationOrchestrator
         from core.evolution.attested_experiments import ResultAttestedCandidateExperimentEngine
+        from core.native_code_impact_analysis import NativeCodeImpactAnalyzer
+        from core.native_knowledge_graph_adapter import NativeKnowledgeGraphAdapter
+        from core.native_test_impact_planner import NativeTestImpactPlanner
         engine = self.verified_patch_pipeline.engine
+        planner = NativeTestImpactPlanner(
+            NativeCodeImpactAnalyzer(NativeKnowledgeGraphAdapter(self.root))
+        )
         attested_engine = None
         if self.result_runner is not None and getattr(self.result_runner, "available", False):
             attested_engine = ResultAttestedCandidateExperimentEngine(engine, self.result_runner)
@@ -965,6 +971,7 @@ class PIKALiveRuntime:
         return KnowledgeVerificationOrchestrator(
             self.root,
             uncertainty_ledger=self.uncertainty_ledger,
+            test_impact_planner=planner,
             experiment_engine=engine,
             attested_experiment_engine=attested_engine,
             resource_governor=self.resource_governor,
@@ -974,15 +981,26 @@ class PIKALiveRuntime:
             operator_trust_policy=getattr(self.evolution, "learning_operator_trust_policy", None),
         )
 
-    def create_research_experiment(self, claim_id: str) -> dict[str, Any]:
+    def create_research_experiment(
+        self,
+        claim_id: str,
+        *,
+        repository: str | None = None,
+        target: str | None = None,
+    ) -> dict[str, Any]:
         if not isinstance(claim_id, str) or not claim_id:
             return {"success": False, "error": "claim_id_required"}
+        if (repository is None) != (target is None):
+            return {"success": False, "error": "repository_and_target_must_be_supplied_together"}
         claims = self.list_research_claims(limit=200)
         if claims.get("success") is not True:
             return claims
         claim = next((item for item in claims["claims"] if item.get("claim_id") == claim_id), None)
         if claim is None:
             return {"success": False, "error": "research_claim_not_found"}
+        if repository is not None:
+            claim["repository"] = repository
+            claim["target"] = target
         return self._knowledge_verifier().create_experiment(claim)
 
     def execute_research_experiment(self, experiment_id: str) -> dict[str, Any]:
