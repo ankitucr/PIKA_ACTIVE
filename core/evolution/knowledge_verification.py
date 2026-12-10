@@ -105,7 +105,7 @@ class KnowledgeVerificationOrchestrator:
             haystack = (statement + " " + concept).lower()
             score = 100 if status == CLAIM_STATUS else 0
             reasons = ["observed_not_yet_verified"] if score else ["lower_priority_status"]
-            if any(concept in item_text or item_text in haystack for concept in concepts for item_text in [concept] if concept):
+            if any(concept and concept in haystack for concept in concepts):
                 score += 25
                 reasons.append("matches_unresolved_concept")
             if any((left and left in haystack) or (right and right in haystack) for left, right in contradictions):
@@ -129,22 +129,40 @@ class KnowledgeVerificationOrchestrator:
                 digest = item.get("sha256")
                 if not _valid_sha(digest):
                     raise ValueError(f"test spec requires a pinned SHA-256: {path}")
+                local = self.root / path
+                if local.is_symlink() or not local.is_file():
+                    raise ValueError(f"pinned test is not a local regular file: {path}")
+                if _sha(local.read_bytes()) != digest:
+                    raise ValueError(f"pinned test SHA-256 mismatch: {path}")
                 specs.append({"path": path, "sha256": digest, "source": "claim_supplied_pinned_spec"})
         if not specs and self.test_impact_planner is not None:
             repository = claim.get("repository")
             target = claim.get("target")
             if isinstance(repository, str) and isinstance(target, str):
                 plan = self.test_impact_planner.plan(repository, target)
-                if isinstance(plan, dict) and plan.get("success") is True:
-                    for module in plan.get("modules", [])[:MAX_TESTS]:
-                        if isinstance(module, dict) and _valid_sha(module.get("sha256")):
-                            specs.append({
-                                "path": _safe_relative(module.get("path")),
-                                "sha256": module["sha256"],
-                                "source": "native_test_impact_planner",
-                                "repository": repository,
-                                "commit": plan.get("commit"),
-                            })
+                selection = plan.get("test_selection", {}) if isinstance(plan, dict) else {}
+                if isinstance(selection, dict) and selection.get("trust") == "UNVERIFIED_STATIC_TEST_SELECTION":
+                    repo_parts = PurePosixPath(repository)
+                    if len(repo_parts.parts) != 2 or any(part in {"", ".", ".."} for part in repo_parts.parts):
+                        raise ValueError("planner repository identity is not canonical")
+                    for module in selection.get("modules", [])[:MAX_TESTS]:
+                        if not isinstance(module, dict) or not _valid_sha(module.get("sha256")):
+                            continue
+                        module_path = _safe_relative(module.get("path"))
+                        path = (PurePosixPath("data/github_code_corpus") / repo_parts / PurePosixPath(module_path)).as_posix()
+                        local = self.root / path
+                        if local.is_symlink() or not local.is_file():
+                            continue
+                        if _sha(local.read_bytes()) != module["sha256"]:
+                            continue
+                        specs.append({
+                            "path": path,
+                            "sha256": module["sha256"],
+                            "source": "native_test_impact_planner",
+                            "repository": repository,
+                            "commit": selection.get("commit"),
+                            "module_entity": module.get("module_entity"),
+                        })
         return specs
 
     def _persist(self, experiment: dict[str, Any]) -> str:
@@ -274,7 +292,7 @@ class KnowledgeVerificationOrchestrator:
             return {"success": False, "status": "NOT_EXECUTED", "error": "RESOURCE_GOVERNOR_REQUIRED", "admitted": False}
         allowed, reason = governor.can_run("knowledge_verification")
         throttle = governor.throttle("knowledge_verification")
-        if not allowed or throttle.get("allowed") is not True:
+        if not allowed or throttle.get("allowed") is not True or throttle.get("under_pressure") is True or float(throttle.get("delay_seconds", 0) or 0) > 0:
             return {"success": False, "status": "THROTTLED", "reason": reason, "throttle": throttle, "admitted": False}
         runner = self.attested_experiment_engine or self.experiment_engine
         if runner is None or not callable(getattr(runner, "evaluate_candidate", None)):

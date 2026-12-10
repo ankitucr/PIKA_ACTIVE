@@ -959,12 +959,19 @@ class PIKALiveRuntime:
         attested_engine = None
         if self.result_runner is not None and getattr(self.result_runner, "available", False):
             attested_engine = ResultAttestedCandidateExperimentEngine(engine, self.result_runner)
+        admission = getattr(self.evolution, "learning_admission", None)
+        if admission is None:
+            admission = getattr(self, "learning_admission", None)
         return KnowledgeVerificationOrchestrator(
             self.root,
             uncertainty_ledger=self.uncertainty_ledger,
             experiment_engine=engine,
             attested_experiment_engine=attested_engine,
             resource_governor=self.resource_governor,
+            admission=admission,
+            result_attestor_config=self.result_attestor_config,
+            operator_approval_path=getattr(self.evolution, "learning_operator_approval_path", None),
+            operator_trust_policy=getattr(self.evolution, "learning_operator_trust_policy", None),
         )
 
     def create_research_experiment(self, claim_id: str) -> dict[str, Any]:
