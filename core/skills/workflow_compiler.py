@@ -58,9 +58,11 @@ class WorkflowSkillCompiler:
         if not strategy or not cohort:
             raise ValueError("strategy and task_cohort are required")
         state = self.strategy_weights.summary(cohort).get("strategies", {}).get(strategy, {})
-        samples = int(state.get("samples", workflow.get("sample_count", 0)) or 0)
-        success_rate = state.get("success_rate", workflow.get("success_rate"))
-        weight = float(state.get("weight", workflow.get("weight", 1.0)) or 0.0)
+        if not state:
+            raise ValueError("workflow strategy has no cohort-local observations")
+        samples = int(state.get("samples", 0) or 0)
+        success_rate = state.get("success_rate")
+        weight = float(state.get("weight", 0.0) or 0.0)
         if samples < self.strategy_weights.minimum_samples or not isinstance(success_rate, (int, float)) or float(success_rate) < 0.9 or weight < 1.0:
             raise ValueError("workflow lacks repeated high-reliability cohort evidence")
         raw_steps = workflow.get("steps")
@@ -94,6 +96,33 @@ class WorkflowSkillCompiler:
         permissions, error = ToolFactory._validate_permissions(workflow.get("permissions", []))
         if error:
             raise ValueError(f"permission manifest rejected: {error}")
+        matching_episodes = []
+        for episode in list(self.memory.episodes)[-5000:]:
+            if not isinstance(episode, dict):
+                continue
+            episode_cohort = episode.get("task_cohort") or episode.get("task_cohort_id")
+            episode_strategy = episode.get("strategy")
+            evaluation = episode.get("evaluation") if isinstance(episode.get("evaluation"), dict) else {}
+            successful = (
+                episode.get("outcome_status") == "SUCCEEDED"
+                or episode.get("evaluation_passed") is True
+                or evaluation.get("passed") is True
+            )
+            episode_steps = episode.get("workflow_steps") or episode.get("steps")
+            stale = getattr(self.memory, "_is_stale", None)
+            if callable(stale) and stale(episode):
+                continue
+            if (
+                episode_cohort == cohort
+                and episode_strategy == strategy
+                and successful
+                and isinstance(episode_steps, list)
+                and episode_steps == steps
+            ):
+                matching_episodes.append(episode)
+        repeated_episode_count = len(matching_episodes)
+        if repeated_episode_count < 3:
+            raise ValueError("workflow requires at least three matching successful episodic traces")
         normalized = {
             "name": name,
             "description": str(workflow.get("description") or "Deterministic workflow skill")[:256],
@@ -103,6 +132,7 @@ class WorkflowSkillCompiler:
             "permissions": permissions,
             "replay_cases": workflow.get("replay_cases", []),
             "sample_count": samples,
+            "repeated_episode_count": repeated_episode_count,
             "success_rate": float(success_rate),
             "weight": weight,
             "capabilities": sorted({
@@ -160,6 +190,7 @@ class WorkflowSkillCompiler:
                 "task_cohort": normalized["task_cohort"],
                 "strategy": normalized["strategy"],
                 "sample_count": normalized["sample_count"],
+                "repeated_episode_count": normalized["repeated_episode_count"],
                 "success_rate": normalized["success_rate"],
                 "weight": normalized["weight"],
             },

@@ -36,12 +36,14 @@ class ConsolidationScheduler:
         self.resource_governor = resource_governor or ResourceGovernor(self.root)
         self.evidence_verifier = evidence_verifier
         self._wake_count = 0
+        self._version_summary = {"pinned": 0, "stale": 0}
 
     def run_wake_cycle(self) -> dict[str, Any]:
         """Do only bounded counters and state snapshots; no file-tree scan or synthesis."""
         self._wake_count += 1
         stats = self.memory.stats()
-        versions = self.version_registry.summary()
+        # Do not scan append-only event history in the latency-sensitive wake path.
+        versions = self._version_summary
         return {
             "status": "AWAKE",
             "wake_count": self._wake_count,
@@ -57,6 +59,13 @@ class ConsolidationScheduler:
     @staticmethod
     def _canonical(value: Any) -> str:
         return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+
+    def refresh_version_summary(self) -> dict[str, Any]:
+        self._version_summary = {
+            "pinned": self.version_registry.summary()["pinned"],
+            "stale": self.version_registry.summary()["stale"],
+        }
+        return dict(self._version_summary)
 
     def consolidate_episodes(self) -> dict[str, Any]:
         groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -207,6 +216,7 @@ class ConsolidationScheduler:
             names = self.strategy_weights.prune(cohort)
             if names:
                 pruned[cohort] = names
+        self.refresh_version_summary()
         return {
             "status": "ARCHIVED_WITHOUT_DELETION",
             "stale_memory_count": len(stale),

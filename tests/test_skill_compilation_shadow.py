@@ -18,6 +18,15 @@ def _high_reliability_manager(memory):
             "normalize",
             {"success": True, "sample_id": f"verified-observation-{index}"},
         )
+    steps = _workflow()["steps"]
+    for index in range(3):
+        memory.remember_episode({
+            "event_id": f"workflow-episode-{index}",
+            "task_cohort": "operations",
+            "strategy": "normalize",
+            "evaluation": {"passed": True},
+            "workflow_steps": steps,
+        })
     return manager
 
 
@@ -114,3 +123,15 @@ def test_compiler_rejects_low_reliability_and_unsafe_ast(tmp_path):
     }
     result = compiler.validate(malicious)
     assert result["valid"] is False
+
+
+
+def test_compiler_rejects_user_asserted_sample_count_without_strategy_history(tmp_path):
+    memory = MemoryManager(tmp_path / "data" / "memory.json")
+    compiler = WorkflowSkillCompiler(tmp_path, memory_manager=memory)
+    workflow = _workflow()
+    workflow["sample_count"] = 1000
+    workflow["success_rate"] = 1.0
+    workflow["weight"] = 2.0
+    with pytest.raises(ValueError, match="cohort-local observations"):
+        compiler.compile(workflow)

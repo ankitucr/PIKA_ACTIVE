@@ -123,7 +123,7 @@ class StrategyWeightManager:
             and row.get("sample_id") == sample_id
             for row in self._events()
         ):
-            return {"status": "ALREADY_RECORDED", **self._public_state(cohort, name)}
+            return {**self._public_state(cohort, name), "status": "ALREADY_RECORDED"}
         samples = int(prior.get("samples", 0)) + 1
         weight = float(prior.get("weight", 1.0))
         if samples >= self.minimum_samples:
