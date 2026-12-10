@@ -6,6 +6,7 @@ import json
 import os
 import shlex
 import sys
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -102,10 +103,18 @@ def _help() -> None:
 PIKA LIVE COMMANDS
   /help                          Show this help
   /status                        Brain, memory, ledger and safety status
-  /pc                            Read-only PC body and Docker sandbox status
+  /pc                            Read-only PC body status (default)
+  /pc status                     Read-only PC body status
+  /pc workspace.list [--limit N] List the dedicated PC workspace
+  /pc workspace.read <path>      Read a scoped workspace text file
+  /pc workspace.create <path> <text>
+                                 Create a new scoped workspace file
+  /pc sandbox.tests --sources a.py,b.py --tests tests/test_x.py --acknowledge-untrusted-sandbox
+                                 Run explicit tests locally; result remains UNVERIFIED_LOCAL
   /evolve                        Run observe -> reflect -> native TDD synthesis loop
   /approve <candidate_id>        Bind review to exact Phase 60 evidence hashes
   /dashboard                     Show persisted verified evolution and fitness history
+  /attestor-verify               Verify the configured global attestor deployment
   /self-analyze                  Analyze PIKA source and build improvement queue
   /learn <owner/repo>            Learn source structure from a GitHub repository
   /knowledge <terms>             Search the native code-knowledge index
@@ -169,8 +178,74 @@ async def _handle_command(runtime: PIKALiveRuntime, line: str) -> bool:
     elif command == "/status":
         _print_status(runtime)
     elif command == "/pc":
-        from core.host.pc_body import PCBodyRuntime
-        _dump(PCBodyRuntime(runtime.root).status(), limit=10000)
+        action = parts[1] if len(parts) > 1 else "status"
+        payload: dict[str, Any] = {}
+        if action == "status":
+            if len(parts) > 2:
+                print("Usage: /pc [status]")
+                return True
+        elif action == "workspace.list":
+            if len(parts) == 4 and parts[2] == "--limit":
+                try:
+                    payload["limit"] = int(parts[3])
+                except ValueError:
+                    print("Workspace list limit must be an integer.")
+                    return True
+            elif len(parts) != 2:
+                print("Usage: /pc workspace.list [--limit N]")
+                return True
+        elif action == "workspace.read":
+            if len(parts) != 3:
+                print("Usage: /pc workspace.read <relative-path>")
+                return True
+            payload["path"] = parts[2]
+        elif action == "workspace.create":
+            if len(parts) != 4:
+                print('Usage: /pc workspace.create <relative-path> "text content"')
+                return True
+            payload.update({"path": parts[2], "content": parts[3]})
+        elif action == "sandbox.tests":
+            options = {"--sources": "source_paths", "--tests": "test_paths"}
+            index = 2
+            acknowledged = False
+            while index < len(parts):
+                option = parts[index]
+                if option == "--acknowledge-untrusted-sandbox":
+                    acknowledged = True
+                    index += 1
+                    continue
+                if option not in options and option != "--timeout":
+                    print("Unsupported /pc sandbox.tests option; no command was run.")
+                    return True
+                if index + 1 >= len(parts):
+                    print("Missing value for", option)
+                    return True
+                value = parts[index + 1]
+                if option == "--timeout":
+                    try:
+                        payload["timeout"] = int(value)
+                    except ValueError:
+                        print("Timeout must be an integer.")
+                        return True
+                else:
+                    payload[options[option]] = [
+                        item.strip() for item in value.split(",") if item.strip()
+                    ]
+                index += 2
+            payload["acknowledge_untrusted_sandbox"] = acknowledged
+        else:
+            # Pass unknown action names to the router so they are rejected and audited.
+            payload = {}
+
+        response = runtime.dispatch_body_task({
+            "task_id": "pc-cli-" + uuid.uuid4().hex,
+            "action": action,
+            "payload": payload,
+        })
+        _dump(response, limit=12000)
+    elif command == "/attestor-verify":
+        result = await asyncio.to_thread(runtime.verify_attestor_deployment)
+        _dump(result, limit=12000)
     elif command == "/approve":
         if len(parts) != 2:
             print("Usage: /approve <candidate_id>")
@@ -195,10 +270,11 @@ async def _handle_command(runtime: PIKALiveRuntime, line: str) -> bool:
             "verified_self_improvement": result.get("verified_self_improvement"),
             "verified_patch_pipeline": result.get("verified_patch_pipeline"),
             "evolution_dashboard": result.get("evolution_dashboard"),
-            "synthesis_mode": runtime.verified_patch_pipeline.synthesis_mode,
-            "external_ai_bypassed": runtime.verified_patch_pipeline.external_ai_bypassed,
+            "synthesis_mode": getattr(getattr(runtime, "verified_patch_pipeline", None), "synthesis_mode", None),
+            "external_ai_bypassed": getattr(getattr(runtime, "verified_patch_pipeline", None), "external_ai_bypassed", None),
             "capability_pipeline": result.get("capability_pipeline"),
-        }, limit=20000)
+            "live_analysis": result.get("live_analysis"),
+        }, limit=30000)
     # PIKA_VERIFIED_SELF_IMPROVEMENT_V1
     elif command == "/self-improve":
         from core.verified_self_improvement import VerifiedSelfImprovement
