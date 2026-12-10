@@ -170,7 +170,8 @@ def _validate_decision(
 class VerifiedExperimentMemory:
     """Persist local experiment evidence as untrusted, recoverable, non-replayable knowledge."""
 
-    def __init__(self, knowledge_dir: str | Path):
+    def __init__(self, knowledge_dir: str | Path, *, version_registry=None):
+        self.version_registry = version_registry
         self.knowledge = Path(knowledge_dir).expanduser().resolve()
         self.knowledge.mkdir(parents=True, exist_ok=True)
         self.memory = ExperienceMemory(self.knowledge / 'EXPERIENCE_MEMORY.jsonl')
@@ -368,11 +369,18 @@ class VerifiedExperimentMemory:
         digest = hashlib.sha256(_canonical(payload)).hexdigest()
         stored_payload, stored_digest, existed = self._append_or_get(payload, digest)
         self._project_with_lock(stored_payload, stored_digest)
+        source_versioning = {"status": "NOT_CONFIGURED", "detected": [], "marked": 0}
+        if self.version_registry is not None:
+            source_versioning = self.version_registry.invalidate_sources(
+                {target: candidate_sha},
+                reason="verified_experiment_candidate_staged",
+            )
         return {
             'success': True, 'experiment_id': experiment_id, 'candidate_id': candidate_id,
             'report_sha256': report_sha, 'payload_sha256': stored_digest,
             'memory_trust': 'UNVERIFIED', 'already_recorded': existed,
-            'replay_allowed': False, 'promotion': 'BLOCKED', 'human_review_required': True
+            'replay_allowed': False, 'promotion': 'BLOCKED', 'human_review_required': True,
+            'source_versioning': source_versioning,
         }
 
     def verify(self) -> dict[str, Any]:

@@ -2,7 +2,16 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-def plan(inventory: dict, reflection: dict, knowledge: Path, *, uncertainty_snapshot: dict | None = None, resource_snapshot: dict | None = None, goal_validator=None) -> dict:
+def plan(
+    inventory: dict,
+    reflection: dict,
+    knowledge: Path,
+    *,
+    uncertainty_snapshot: dict | None = None,
+    resource_snapshot: dict | None = None,
+    goal_validator=None,
+    strategy_weight_manager=None,
+) -> dict:
     """Evidence-led goal proposal. It never executes a goal."""
     goals = []
     scan_errors = int(inventory.get("scan_errors") or 0)
@@ -202,7 +211,14 @@ def plan(inventory: dict, reflection: dict, knowledge: Path, *, uncertainty_snap
     resource_advice = None
     if isinstance(resource_snapshot, dict):
         resource_advice = resource_snapshot.get("resource_governor")
+    strategy_weights = (
+        strategy_weight_manager.snapshot()
+        if strategy_weight_manager is not None
+        else reflection.get("strategy_weight_snapshot", {"cohorts": {}})
+    )
     return {
+        "strategy_weights": strategy_weights,
+        "strategy_weight_policy": "COHORT_ISOLATED_ADVISORY_ONLY_PLAN_ONLY",
         "schema": "pika.goal_queue.v2",
         "generated_at": time.time(),
         "brain_executions_reviewed": brain_count,

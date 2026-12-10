@@ -12,6 +12,10 @@ class DecisionEngine:
     It uses historical evidence to influence the next routing decision.
     """
 
+    def __init__(self, strategy_weight_manager=None, version_registry=None):
+        self.strategy_weight_manager = strategy_weight_manager
+        self.version_registry = version_registry
+
     def decide(
         self,
         task_analysis: dict[str, Any],
@@ -42,6 +46,15 @@ class DecisionEngine:
             task_signature=task_signature,
             memories=memories,
         )
+        cohort = (
+            task_analysis.get("task_cohort_id")
+            or task_analysis.get("task_sha256")
+            or task_analysis.get("task_signature")
+            or task_signature
+        )
+        if self.strategy_weight_manager is not None:
+            evidence["strategy_weight_advisory"] = self.strategy_weight_manager.summary(str(cohort))
+            evidence["strategy_weight_policy"] = "OBSERVATIONAL_ADVISORY_ONLY_ROUTING_UNCHANGED"
 
         # ---------------------------------------------------------
         # Retry after evaluator feedback
@@ -272,6 +285,15 @@ class DecisionEngine:
 
         return f"{task_type}:general"
 
+    def _is_stale(self, item: dict[str, Any]) -> bool:
+        if item.get("version_status") == "STALE" or item.get("source_status") == "STALE":
+            return True
+        memory_id = item.get("memory_id")
+        if isinstance(memory_id, str) and self.version_registry is not None:
+            current = self.version_registry.current_records().get(memory_id)
+            return isinstance(current, dict) and current.get("status") == "STALE"
+        return False
+
     # =============================================================
     # MEMORY EVIDENCE
     # =============================================================
@@ -298,6 +320,8 @@ class DecisionEngine:
         # Successful episodes
         # ---------------------------------------------------------
         for episode in episodes:
+            if self._is_stale(episode):
+                continue
             episode_signature = self._memory_signature(
                 episode,
                 task_type=task_type,
@@ -331,6 +355,8 @@ class DecisionEngine:
         # Historical failures
         # ---------------------------------------------------------
         for failure in failures:
+            if self._is_stale(failure):
+                continue
             failure_signature = self._memory_signature(
                 failure,
                 task_type=task_type,

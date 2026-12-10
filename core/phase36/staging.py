@@ -86,6 +86,7 @@ class CandidateStagingManager:
 
     def __init__(self, project_root: str | Path, *, staging_root: str | Path | None = None):
         self.root = Path(project_root).expanduser().resolve()
+        self.version_registry = None
         if not self.root.is_dir():
             raise StagingError("Project root must be an existing directory.")
         raw = Path(staging_root).expanduser() if staging_root is not None else self.root / ".pika" / "staging"
@@ -309,6 +310,17 @@ class CandidateStagingManager:
                 "candidate_id": candidate_id,
                 "state": "STAGED",
             })
+            source_versioning = {"status": "NOT_CONFIGURED", "detected": [], "marked": 0}
+            if self.version_registry is not None:
+                changed = {
+                    item["path"]: item["candidate_sha256"]
+                    for item in file_records
+                    if isinstance(item.get("path"), str)
+                    and isinstance(item.get("candidate_sha256"), str)
+                }
+                source_versioning = self.version_registry.invalidate_sources(
+                    changed, reason="source_hash_changed_during_candidate_staging"
+                )
             return {
                 "success": True,
                 "candidate_id": candidate_id,
@@ -320,6 +332,7 @@ class CandidateStagingManager:
                 "live_source_modified": False,
                 "execution_allowed": False,
                 "promotion_allowed": False,
+                "source_versioning": source_versioning,
             }
         except Exception:
             shutil.rmtree(record_dir, ignore_errors=True)

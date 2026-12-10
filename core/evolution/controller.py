@@ -17,6 +17,9 @@ from .experiments import CandidateExperimentEngine
 from .discovery import CandidateDiscoveryQueue
 from .diagnostic_analysis import analyze_file
 from .verified_memory import VerifiedExperimentMemory
+from core.memory.version_registry import MemoryVersionRegistry
+from .strategy_weights import StrategyWeightManager
+from memory.manager import MemoryManager
 from .attested_experiments import ResultAttestedCandidateExperimentEngine
 from .capability_promotion import CapabilityPromotionManager
 from .capability_attestation import ResultAttestedCapabilityEvaluator
@@ -54,15 +57,26 @@ class EvolutionController:
         )
         self.ledger = Ledger(self.knowledge / "EVOLUTION_LEDGER.jsonl")
         self.memory = ExperienceMemory(self.knowledge / "EXPERIENCE_MEMORY.jsonl")
+        self.memory_manager = MemoryManager(self.root / "data" / "memory.json")
+        self.version_registry = MemoryVersionRegistry(
+            self.memory_manager, root=self.root, uncertainty_ledger=self.uncertainty_ledger
+        )
+        self.strategy_weight_manager = StrategyWeightManager(self.memory_manager)
+        self.self_awareness.strategy_weight_manager = self.strategy_weight_manager
         self.factory = ToolFactory(self.knowledge)
         self.repairs = RepairCoordinator(self.knowledge)
         self.experiments = CandidateExperimentEngine(self.knowledge)
         self.capability_bundles = NativeCapabilityBundleEngine(self.knowledge, project_root=self.root)
-        self.verified_memory = VerifiedExperimentMemory(self.knowledge)
+        self.verified_memory = VerifiedExperimentMemory(
+            self.knowledge, version_registry=self.version_registry
+        )
         self.trusted_learning = TrustedLearningAdmission(self.root)
         self.discovery = CandidateDiscoveryQueue(
             self.knowledge, self.root, self.experiments
         )
+        discovery_staging = getattr(self.discovery, "staging", None)
+        if discovery_staging is not None:
+            discovery_staging.version_registry = self.version_registry
 
     def status(self):
         ledger = self.ledger.verify()
@@ -302,6 +316,13 @@ class EvolutionController:
             operator_trust_policy=operator_policy,
         )
 
+    def _reconcile_after_source_mutation(self, result, reason: str):
+        if isinstance(result, dict) and result.get("success") is True:
+            result["source_versioning"] = self.version_registry.reconcile_project(
+                reason=reason
+            )
+        return result
+
     def _capability_promotion_manager(self, rollback_root):
         from core.native_capability_bundle import NativeCapabilityBundleEngine
         bundles = NativeCapabilityBundleEngine(self.knowledge, project_root=self.root)
@@ -325,24 +346,30 @@ class EvolutionController:
             project_root=self.root,
             purpose="PRODUCTION_PROMOTION",
         )
-        return self._capability_promotion_manager(rollback_root).promote(
+        result = self._capability_promotion_manager(rollback_root).promote(
             plan_path,
             approval_path=approval_file,
             approval_policy=approval_policy,
             result_attestor_config=result_attestor_config,
             result_runner=result_runner,
         )
+        return self._reconcile_after_source_mutation(
+            result, "source_hash_changed_after_capability_promotion"
+        )
 
     def promote_capability_bundle_autonomously(
         self, *, plan_path, policy_path, policy_trust_config,
         result_attestor_config, result_runner, rollback_root,
     ):
-        return self._capability_promotion_manager(rollback_root).promote_autonomously(
+        result = self._capability_promotion_manager(rollback_root).promote_autonomously(
             plan_path,
             policy_path=policy_path,
             policy_trust_config=policy_trust_config,
             result_attestor_config=result_attestor_config,
             result_runner=result_runner,
+        )
+        return self._reconcile_after_source_mutation(
+            result, "source_hash_changed_after_autonomous_capability_promotion"
         )
 
     def prepare_capability_rollback(self, *, plan_path, rollback_root):
@@ -356,10 +383,13 @@ class EvolutionController:
             project_root=self.root,
             purpose="PRODUCTION_ROLLBACK",
         )
-        return self._capability_promotion_manager(rollback_root).rollback(
+        result = self._capability_promotion_manager(rollback_root).rollback(
             plan_path,
             approval_path=approval_file,
             approval_policy=approval_policy,
+        )
+        return self._reconcile_after_source_mutation(
+            result, "source_hash_changed_after_capability_rollback"
         )
 
     def _production_promotion_manager(self, rollback_root):
@@ -397,12 +427,15 @@ class EvolutionController:
             attestor_url, attestor_token_file, backend_id=attestor_backend_id
         )
         runner = ResultBoundSandboxRunner(backend, result_policy, replay)
-        return self._production_promotion_manager(rollback_root).promote(
+        result = self._production_promotion_manager(rollback_root).promote(
             plan_path=plan_file,
             approval_path=approval_file,
             approval_policy=approval_policy,
             result_runner=runner,
             result_attestor_config=result_attestor_config,
+        )
+        return self._reconcile_after_source_mutation(
+            result, "source_hash_changed_after_production_promotion"
         )
 
     def prepare_rollback_approval(self, *, plan_file, rollback_root):
@@ -416,8 +449,11 @@ class EvolutionController:
             project_root=self.root,
             purpose="PRODUCTION_ROLLBACK",
         )
-        return self._production_promotion_manager(rollback_root).rollback(
+        result = self._production_promotion_manager(rollback_root).rollback(
             plan_file, approval_path=approval_file, approval_policy=policy
+        )
+        return self._reconcile_after_source_mutation(
+            result, "source_hash_changed_after_production_rollback"
         )
 
     def record_experiment_memory(self, report_path):
@@ -458,6 +494,7 @@ class EvolutionController:
             self.memory.path,
             live_only=True,
             uncertainty_ledger=self.uncertainty_ledger,
+            strategy_weight_manager=self.strategy_weight_manager,
         )
         uncertainty_snapshot = self.uncertainty_ledger.snapshot()
         goals = plan(
@@ -467,6 +504,7 @@ class EvolutionController:
             uncertainty_snapshot=uncertainty_snapshot,
             resource_snapshot=resource_snapshot,
             goal_validator=self.self_awareness.enforce_identity,
+            strategy_weight_manager=self.strategy_weight_manager,
         )
         goals["self_awareness"] = {
             "success": self_awareness_report.get("success", False),
