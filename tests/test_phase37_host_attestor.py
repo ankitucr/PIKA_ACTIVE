@@ -38,7 +38,12 @@ def _private_file(path: Path, raw: bytes):
         os.fsync(fd)
     finally:
         os.close(fd)
-    path.chmod(0o600)
+    if os.name == "posix":
+        path.chmod(0o600)
+    elif os.name == "nt":
+        from core.windows_acl import is_owner_only_acl, set_owner_only_acl
+        if not set_owner_only_acl(path) or not is_owner_only_acl(path):
+            raise AssertionError(f"Could not restrict test secret ACL: {path.name}")
 
 
 class FakeExecutor:
@@ -83,8 +88,16 @@ def _host(tmp_path: Path, executor: FakeExecutor):
     state = tmp_path / "state"
     etc.mkdir(mode=0o700)
     state.mkdir(mode=0o700)
-    etc.chmod(0o700)
-    state.chmod(0o700)
+    if os.name == "posix":
+        etc.chmod(0o700)
+        state.chmod(0o700)
+    elif os.name == "nt":
+        from core.windows_acl import is_owner_only_acl, set_owner_only_acl
+        for directory in (etc, state):
+            if not set_owner_only_acl(directory) or not is_owner_only_acl(directory):
+                raise AssertionError(
+                    f"Could not restrict test attestor directory ACL: {directory.name}"
+                )
 
     key = Ed25519PrivateKey.generate()
     pem = key.private_bytes(
@@ -158,8 +171,8 @@ def _project(tmp_path):
     root = tmp_path / "project"
     (root / "core").mkdir(parents=True)
     (root / "tests").mkdir()
-    (root / "core/sample.py").write_text("VALUE = 1\n", encoding="utf-8")
-    (root / "tests/test_smoke.py").write_text("def test_smoke(): assert True\n", encoding="utf-8")
+    (root / "core/sample.py").write_bytes(b"VALUE = 1\n")
+    (root / "tests/test_smoke.py").write_bytes(b"def test_smoke(): assert True\n")
     return root
 
 
@@ -178,7 +191,10 @@ def test_host_attestor_verifies_hash_bound_source_and_signs_measured_result(tmp_
     assert policy.verify(attestation, challenge) is True
     assert attestation["schema"] == RESULT_ATTESTATION_SCHEMA
     assert attestation["result"]["outcome"] == "PASSED"
-    assert host.public_status()["runtime"] == "rootless-podman"
+    public_status = host.public_status()
+    assert public_status["runtime"] == "unverified"
+    assert public_status["runner_image_digest_pinned"] is False
+    assert public_status["network_isolation"] == "unverified"
     assert (tmp_path / "state/attestation-audit.jsonl").is_file()
     assert (tmp_path / "state/consumed-runs.jsonl").is_file()
 
