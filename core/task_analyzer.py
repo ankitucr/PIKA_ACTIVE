@@ -3,6 +3,7 @@ from typing import Any
 
 
 class TaskAnalyzer:
+    concept_graph: Any = None
     """
     Phase 27 task intelligence.
 
