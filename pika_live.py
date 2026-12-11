@@ -59,6 +59,7 @@ def _print_status(runtime: PIKALiveRuntime) -> None:
     print("Inference backend:", data.get("provider", {}).get("name", "none"))
     print("External LLM/API calls: DISABLED")
     print("Memory:", data.get("memory"))
+    print("Concept graph:", data.get("concept_graph"))
     print("Self-awareness:", data.get("self_awareness"))
     print("Capability map:", data.get("capability_map"))
     print("Uncertainty:", data.get("uncertainty"))
