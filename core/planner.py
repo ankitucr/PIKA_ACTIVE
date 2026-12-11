@@ -21,6 +21,10 @@ class Planner:
     The actual intelligent execution remains with the worker.
     """
 
+    def __init__(self, htn_planner: Any = None) -> None:
+        # Legacy Planner() construction remains fully supported.
+        self.htn_planner = htn_planner
+
     def plan(
         self,
         task: str,
@@ -63,7 +67,7 @@ class Planner:
             memories
         )
 
-        return {
+        result = {
             "goal": task,
             "task_type": task_type,
             "complexity": complexity,
@@ -75,6 +79,16 @@ class Planner:
             "strategy": strategy,
             "memory_hints": memory_hints,
         }
+        if getattr(self, "htn_planner", None) is not None:
+            try:
+                result["htn_plan"] = self.htn_planner.decompose(
+                    {"name": task, "task_type": task_type, "goal": task},
+                    {"task_type": task_type, "task_cohort": task_type, "memories": memories},
+                )
+            except (TypeError, ValueError):
+                # Legacy planning remains available if optional HTN enrichment rejects input.
+                result["htn_plan"] = {"success": False, "error": "HTN_DECOMPOSITION_UNAVAILABLE"}
+        return result
 
     # ============================================================
     # TASK TYPE

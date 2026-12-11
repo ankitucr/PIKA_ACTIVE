@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from core.native_multilang_analyzer import analyze_source as analyze_multilanguage_source
+from core.native_multilang_analyzer import LanguageParserRegistry, LANGUAGE_BY_SUFFIX
 
 SCHEMA = "pika.native_engineering_knowledge.v1"
 SKIP_PARTS = {
@@ -36,8 +36,11 @@ def _sha(raw: bytes) -> str:
 
 
 def _safe_rel(value: str) -> str:
-    p = PurePosixPath(value)
-    if p.is_absolute() or not p.parts or any(x in {"", ".", ".."} for x in p.parts):
+    normalized = value.replace(chr(92), "/")
+    p = PurePosixPath(normalized)
+    if (p.is_absolute() or normalized.startswith("//")
+            or re.match(r"^[A-Za-z]:", normalized)
+            or not p.parts or any(x in {"", ".", ".."} for x in p.parts)):
         raise ValueError(f"unsafe repository path: {value!r}")
     if any(part.lower() in SKIP_PARTS for part in p.parts):
         raise ValueError(f"excluded repository path: {value!r}")
@@ -91,7 +94,9 @@ def _symbol_record(node: ast.AST, source: str) -> dict[str, Any] | None:
     }
 
 
-def _analyze_file(path: Path, rel: str, repo: str, commit: str, license_id: str) -> dict[str, Any]:
+def _analyze_file(path: Path, rel: str, repo: str, commit: str, license_id: str,
+                  parser_registry: LanguageParserRegistry | None = None) -> dict[str, Any]:
+    rel = PurePosixPath(str(rel).replace(chr(92), "/")).as_posix()
     raw = path.read_bytes()
     if not raw or len(raw) > MAX_SOURCE_BYTES or b"\x00" in raw:
         raise ValueError("empty, oversized, or binary source file")
@@ -106,15 +111,24 @@ def _analyze_file(path: Path, rel: str, repo: str, commit: str, license_id: str)
         "source_executed": False,
     }
     if not rel.lower().endswith(".py"):
-        structural = analyze_multilanguage_source(
-            source, rel, repository=repo, commit=commit,
-            expected_sha256=record["sha256"],
-        )
-        return {**record, **structural, "license_id": record["license_id"]}
+        suffix = Path(rel).suffix.lower()
+        language = LANGUAGE_BY_SUFFIX.get(suffix, suffix.lstrip(".") or "unknown")
+        structural = (parser_registry or LanguageParserRegistry()).parse(language, source)
+        structural.update({
+            "path": rel, "repository": repo, "commit": commit,
+            "sha256": record["sha256"], "bytes": len(raw),
+            "source_executed": False,
+            "test_file": bool(re.search(
+                r"(^|/)(tests?|spec|specs|testing)(/|$)|(^|/)(test|spec)[^/]*[.][^.]+$|_test[.][^.]+$",
+                rel, re.I,
+            )),
+        })
+        return {**record, **structural, "license_id": record["license_id"],
+                "trust_status": "OBSERVED_NOT_YET_VERIFIED_FOR_REUSE"}
     try:
         tree = ast.parse(source, filename=rel)
     except (SyntaxError, ValueError) as exc:
-        return {**record, "language": "python", "parse_status": "syntax_error", "parser_mode": "python_ast", "parse_error": str(exc)[:300], "symbols": [], "imports": [], "metrics": {}}
+        return {**record, "language": "python", "parse_status": "syntax_error", "parser_mode": "python_ast", "trust_status": "OBSERVED_NOT_YET_VERIFIED_FOR_REUSE", "parse_error": str(exc)[:300], "symbols": [], "imports": [], "metrics": {}}
 
     nodes = list(ast.walk(tree))
     imports: list[str] = []
@@ -149,6 +163,7 @@ def _analyze_file(path: Path, rel: str, repo: str, commit: str, license_id: str)
         "language": "python",
         "parse_status": "parsed",
         "parser_mode": "python_ast",
+        "trust_status": "OBSERVED_NOT_YET_VERIFIED_FOR_REUSE",
         "module_docstring": module_doc[:1600],
         "imports": sorted(set(imports))[:200],
         "symbols": symbols[:500],
@@ -179,6 +194,8 @@ def _evidence(file_record: dict[str, Any], *, symbol: dict[str, Any] | None = No
         "sha256": file_record["sha256"],
         "license_id": file_record["license_id"],
         "source_executed": False,
+        "parser_mode": file_record.get("parser_mode", "unknown"),
+        "trust_status": file_record.get("trust_status", "OBSERVED_NOT_YET_VERIFIED_FOR_REUSE"),
     }
     if symbol:
         item.update({k: symbol.get(k) for k in ("kind", "name", "signature", "line_start", "line_end", "docstring", "source_excerpt") if symbol.get(k) is not None})
@@ -207,7 +224,10 @@ def _make_fact(repo: str, commit: str, concept: str, statement: str, evidence: l
 class NativeEngineeringKnowledgeExtractor:
     """Extracts repository-specific engineering observations with provenance."""
 
-    def __init__(self, root: str | Path | None = None) -> None:
+    def __init__(self, root: str | Path | None = None, *, concept_graph: Any = None,
+                 parser_registry: LanguageParserRegistry | None = None) -> None:
+        self.concept_graph = concept_graph
+        self.parser_registry = parser_registry or LanguageParserRegistry()
         self.root = Path(root or Path(__file__).resolve().parents[1]).expanduser().resolve()
         self.data = self.root / "data"
         self.corpus = self.data / "github_code_corpus"
@@ -246,12 +266,31 @@ class NativeEngineeringKnowledgeExtractor:
                 source_path.resolve().relative_to(repo_dir.resolve())
                 if not source_path.is_file() or source_path.is_symlink():
                     raise FileNotFoundError("registered source file missing or symlink")
-                record = _analyze_file(source_path, rel, repo, commit, str(meta.get("license_id", "NOASSERTION")))
+                record = _analyze_file(
+                    source_path, rel, repo, commit,
+                    str(meta.get("license_id", "NOASSERTION")),
+                    parser_registry=self.parser_registry,
+                )
                 # Require the corpus bytes to match the acquisition manifest. Never silently analyze stale content.
                 expected = str(item.get("sha256", ""))
                 if expected and record["sha256"] != expected:
                     raise ValueError("source SHA-256 does not match Git learning manifest")
                 records.append(record)
+                if self.concept_graph is not None:
+                    symbols = record.get("symbols", [])
+                    concepts = [
+                        str(item.get("name")) for item in symbols
+                        if isinstance(item, dict) and item.get("name")
+                    ] if isinstance(symbols, list) else []
+                    concepts.extend([str(record.get("language", "source")), str(record.get("parser_mode", "unknown"))])
+                    self.concept_graph.ingest_item(
+                        f"repo:{repo}:{commit}:{rel}",
+                        json.dumps(record, ensure_ascii=False, default=str),
+                        concepts=concepts,
+                        source_path=rel,
+                        memory_id=f"repo:{repo}:{commit}:{rel}",
+                        trust_status="OBSERVED_NOT_YET_VERIFIED_FOR_REUSE",
+                    )
             except Exception as exc:
                 errors.append(f"{item.get('path', '?')}: {type(exc).__name__}: {exc}")
 
@@ -464,7 +503,7 @@ class NativeEngineeringKnowledgeExtractor:
             "source_executed": False,
             "metrics": metrics,
             "facts": facts,
-            "files": [{k: x.get(k) for k in ("path", "sha256", "parse_status", "metrics", "test_file") if x.get(k) is not None} for x in records],
+            "files": [{k: x.get(k) for k in ("path", "sha256", "parse_status", "parser_mode", "trust_status", "metrics", "test_file") if x.get(k) is not None} for x in records],
             "errors": errors[:100],
             "limits": [
                 "This creates source-backed observations, not human-like semantic understanding.",

@@ -28,7 +28,7 @@ class PIKALiveRuntime:
 
     def __init__(
         self,
-        root: str | Path,
+        root: str | Path | None = None,
         *,
         brain: Any = None,
         memory: Any = None,
@@ -45,7 +45,7 @@ class PIKALiveRuntime:
         result_runner_error: str | None = None,
         allow_external_synthesis: bool = False,
     ) -> None:
-        self.root = Path(root).expanduser().resolve()
+        self.root = Path(root or Path(__file__).resolve().parents[1]).expanduser().resolve()
         if not self.root.is_dir():
             raise ValueError(f"PIKA project root does not exist: {self.root}")
         self.brain = brain
@@ -95,6 +95,45 @@ class PIKALiveRuntime:
             uncertainty_ledger=self.uncertainty_ledger,
         )
         self.strategy_weight_manager = StrategyWeightManager(self.memory_manager)
+        from core.memory.concept_graph import AssociativeConceptGraph
+        from core.cognition.htn_planner import HTNPlanner
+        self.concept_graph = AssociativeConceptGraph(
+            self.root / "data" / "associative_concept_graph.json",
+            version_registry=self.version_registry,
+        )
+        research_claims = self.list_research_claims(limit=200)
+        knowledge_store = (
+            {"claims": research_claims.get("claims", [])}
+            if research_claims.get("success") is True else None
+        )
+        self.concept_graph.sync_from_runtime(
+            self.memory_manager,
+            knowledge_store=knowledge_store,
+            uncertainty_ledger=self.uncertainty_ledger,
+        )
+        self.htn_planner = HTNPlanner(
+            strategy_weight_manager=self.strategy_weight_manager,
+            concept_graph=self.concept_graph,
+        )
+        if self.brain is not None:
+            planner = getattr(self.brain, "planner", None)
+            if planner is not None:
+                try:
+                    planner.htn_planner = self.htn_planner
+                except (AttributeError, TypeError):
+                    pass
+            task_analyzer = getattr(self.brain, "task_analyzer", None)
+            if task_analyzer is not None:
+                try:
+                    task_analyzer.concept_graph = self.concept_graph
+                except (AttributeError, TypeError):
+                    pass
+            knowledge_extractor = getattr(self.brain, "native_engineering_knowledge", None)
+            if knowledge_extractor is not None:
+                try:
+                    knowledge_extractor.concept_graph = self.concept_graph
+                except (AttributeError, TypeError):
+                    pass
         self.consolidation_scheduler = ConsolidationScheduler(
             self.root,
             memory_manager=self.memory_manager,
@@ -1055,6 +1094,11 @@ class PIKALiveRuntime:
             "mission": base.get("mission", "True Evolution through Verified Self-Improvement"),
             "ledger": base.get("ledger", {}),
             "python_file_count": base.get("python_file_count"),
+            "concept_graph": {
+                "nodes": len(self.concept_graph.edges),
+                "edges": sum(len(v) for v in self.concept_graph.edges.values()) // 2,
+                "items": len(self.concept_graph.items),
+            },
             "memory": {
                 "episodes": len(getattr(memory, "episodes", [])),
                 "failures": len(getattr(memory, "failures", [])),
@@ -1100,6 +1144,18 @@ class PIKALiveRuntime:
             return data if isinstance(data, dict) else {"goals": []}
         except (OSError, ValueError) as exc:
             return {"goals": [], "error": f"Goal queue unreadable: {type(exc).__name__}"}
+
+    def associative_recall(self, query: str, *, top_k: int = 8,
+                           max_hops: int = 2, include_stale: bool = False) -> list[dict[str, Any]]:
+        return self.concept_graph.recall(
+            query, top_k=top_k, max_hops=max_hops, include_stale=include_stale
+        )
+
+    def plan_goal(self, goal: str) -> dict[str, Any]:
+        return self.htn_planner.decompose(
+            {"name": goal, "goal": goal},
+            {"task_cohort": "general", "memory": self.memory_manager.stats()},
+        )
 
     def memory_status(self) -> dict[str, Any]:
         return {
