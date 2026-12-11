@@ -123,7 +123,9 @@ PIKA LIVE COMMANDS
   /research-experiment <claim_id> Create a bounded experiment plan for a claim
   /research-execute <experiment_id>
                                  Execute only through existing experiment runners
-  /knowledge <terms>             Search the native code-knowledge index
+  /knowledge <terms>             Search code knowledge and associative concepts
+  /recall <query>                 Recall linked memories and concepts
+  /plan <goal>                    Show the native HTN decomposition and fallbacks
   /goals                         Show current evidence-based goals
   /memory                        Show persistent memory counts
   /inspect                       Run read-only static architecture inspection
@@ -399,13 +401,27 @@ async def _handle_command(runtime: PIKALiveRuntime, line: str) -> bool:
         else:
             result = await asyncio.to_thread(runtime.execute_research_experiment, parts[1])
             _dump(result, limit=16000)
+    elif command == "/recall":
+        if len(parts) < 2:
+            print("Usage: /recall <query>")
+        else:
+            result = await asyncio.to_thread(runtime.associative_recall, " ".join(parts[1:]))
+            _dump({"results": result, "count": len(result)}, limit=16000)
+    elif command == "/plan":
+        if len(parts) < 2:
+            print("Usage: /plan <goal>")
+        else:
+            result = await asyncio.to_thread(runtime.plan_goal, " ".join(parts[1:]))
+            _dump(result, limit=16000)
     elif command == "/knowledge":
         if len(parts) < 2:
             print("Usage: /knowledge search terms")
         else:
             from core.native_cognition import NativeCognitionEngine
-            result = await asyncio.to_thread(NativeCognitionEngine(runtime.root).search_code, " ".join(parts[1:]))
-            _dump(result, limit=12000)
+            query = " ".join(parts[1:])
+            result = await asyncio.to_thread(NativeCognitionEngine(runtime.root).search_code, query)
+            result["associative_concepts"] = await asyncio.to_thread(runtime.associative_recall, query)
+            _dump(result, limit=16000)
     elif command == "/goals":
         _print_goals(runtime)
     elif command == "/memory":
