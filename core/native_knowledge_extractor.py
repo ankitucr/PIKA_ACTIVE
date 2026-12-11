@@ -212,7 +212,8 @@ def _make_fact(repo: str, commit: str, concept: str, statement: str, evidence: l
 class NativeEngineeringKnowledgeExtractor:
     """Extracts repository-specific engineering observations with provenance."""
 
-    def __init__(self, root: str | Path | None = None) -> None:
+    def __init__(self, root: str | Path | None = None, *, concept_graph: Any = None) -> None:
+        self.concept_graph = concept_graph
         self.root = Path(root or Path(__file__).resolve().parents[1]).expanduser().resolve()
         self.data = self.root / "data"
         self.corpus = self.data / "github_code_corpus"
@@ -257,6 +258,20 @@ class NativeEngineeringKnowledgeExtractor:
                 if expected and record["sha256"] != expected:
                     raise ValueError("source SHA-256 does not match Git learning manifest")
                 records.append(record)
+                if self.concept_graph is not None:
+                    symbols = record.get("symbols", [])
+                    concepts = [
+                        str(item.get("name")) for item in symbols
+                        if isinstance(item, dict) and item.get("name")
+                    ] if isinstance(symbols, list) else []
+                    concepts.extend([str(record.get("language", "source")), str(record.get("parser_mode", "unknown"))])
+                    self.concept_graph.ingest_item(
+                        f"repo:{repo}:{commit}:{rel}",
+                        json.dumps(record, ensure_ascii=False, default=str),
+                        concepts=concepts,
+                        source_path=rel,
+                        trust_status="OBSERVED_NOT_YET_VERIFIED_FOR_REUSE",
+                    )
             except Exception as exc:
                 errors.append(f"{item.get('path', '?')}: {type(exc).__name__}: {exc}")
 
