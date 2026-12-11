@@ -101,8 +101,15 @@ class PIKALiveRuntime:
             self.root / "data" / "associative_concept_graph.json",
             version_registry=self.version_registry,
         )
+        research_claims = self.list_research_claims(limit=200)
+        knowledge_store = (
+            {"claims": research_claims.get("claims", [])}
+            if research_claims.get("success") is True else None
+        )
         self.concept_graph.sync_from_runtime(
-            self.memory_manager, uncertainty_ledger=self.uncertainty_ledger
+            self.memory_manager,
+            knowledge_store=knowledge_store,
+            uncertainty_ledger=self.uncertainty_ledger,
         )
         self.htn_planner = HTNPlanner(
             strategy_weight_manager=self.strategy_weight_manager,
