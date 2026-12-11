@@ -225,33 +225,121 @@ class AssociativeConceptGraph:
     def sync_from_runtime(self, memory_manager: Any, knowledge_store: Any = None,
                           uncertainty_ledger: Any = None) -> dict[str, Any]:
         count = 0
-        sources: Iterable[Any] = []
+        warnings: list[str] = []
+
+        # Read every existing memory bucket, including failures and episodes.
+        # retrieve_history intentionally retains stale entries for graph audit;
+        # recall applies MemoryVersionRegistry filtering at query time.
+        memory_buckets: dict[str, Any] = {}
         if memory_manager is not None:
-            sources = list(getattr(memory_manager, "knowledge", [])) + list(getattr(memory_manager, "lessons", []))
-        for index, item in enumerate(sources):
+            history_reader = getattr(memory_manager, "retrieve_history", None)
+            if callable(history_reader):
+                try:
+                    history = history_reader()
+                    if isinstance(history, dict):
+                        memory_buckets = history
+                except (OSError, ValueError, TypeError) as exc:
+                    warnings.append(f"memory_history_unavailable:{type(exc).__name__}")
+            if not memory_buckets:
+                memory_buckets = {
+                    name: getattr(memory_manager, name, [])
+                    for name in ("episodes", "skills", "failures", "knowledge", "lessons")
+                }
+
+        for bucket, values in sorted(memory_buckets.items()):
+            if not isinstance(values, (list, tuple)):
+                continue
+            for index, item in enumerate(values):
+                if not isinstance(item, dict):
+                    continue
+                identifier = str(
+                    item.get("id") or item.get("memory_id") or f"{bucket}:{index}"
+                )
+                body = json.dumps(item, ensure_ascii=False, default=str)
+                concepts = [
+                    str(value) for value in item.get("concepts", [])
+                    if isinstance(value, str)
+                ] if isinstance(item.get("concepts"), list) else []
+                concepts.append(str(bucket))
+                self.ingest_item(
+                    identifier, body, concepts,
+                    source_path=item.get("source_path") or item.get("path"),
+                    memory_id=item.get("memory_id"),
+                    trust_status=str(
+                        item.get("trust_status") or item.get("trust") or "OBSERVED"
+                    ),
+                )
+                count += 1
+
+        # Accept either an object with facts/claims or a mapping. Research
+        # claims are observations only and never enter trusted-learning admission.
+        knowledge_rows: list[Any] = []
+        if isinstance(knowledge_store, dict):
+            for key in ("facts", "claims"):
+                values = knowledge_store.get(key, [])
+                if isinstance(values, list):
+                    knowledge_rows.extend(values)
+        elif knowledge_store is not None:
+            for key in ("facts", "claims"):
+                values = getattr(knowledge_store, key, [])
+                if isinstance(values, list):
+                    knowledge_rows.extend(values)
+
+        for index, item in enumerate(knowledge_rows):
             if not isinstance(item, dict):
                 continue
-            identifier = str(item.get("id") or item.get("memory_id") or f"memory:{index}")
-            body = json.dumps(item, ensure_ascii=False, default=str)
-            concepts = [str(x) for x in item.get("concepts", []) if isinstance(x, str)] if isinstance(item.get("concepts"), list) else []
-            self.ingest_item(identifier, body, concepts, memory_id=item.get("memory_id"),
-                             trust_status=str(item.get("trust_status") or item.get("trust") or "OBSERVED"))
+            identifier = str(item.get("id") or item.get("claim_id") or f"knowledge:{index}")
+            concepts = item.get("concepts", [])
+            concepts = [str(value) for value in concepts if isinstance(value, str)] if isinstance(concepts, list) else []
+            concepts.append("research_claim")
+            self.ingest_item(
+                identifier, json.dumps(item, ensure_ascii=False, default=str),
+                concepts,
+                source_path=item.get("source_path") or item.get("path"),
+                memory_id=item.get("memory_id"),
+                trust_status=str(
+                    item.get("trust_status") or item.get("trust")
+                    or "OBSERVED_NOT_YET_VERIFIED_FOR_REUSE"
+                ),
+            )
             count += 1
-        if knowledge_store is not None:
-            for index, item in enumerate(getattr(knowledge_store, "facts", [])):
-                if isinstance(item, dict):
-                    self.ingest_item(str(item.get("id") or f"knowledge:{index}"),
-                                     json.dumps(item, ensure_ascii=False, default=str),
-                                     item.get("concepts") if isinstance(item.get("concepts"), list) else [],
-                                     trust_status=str(item.get("status") or "OBSERVED_NOT_YET_VERIFIED_FOR_REUSE"))
-                    count += 1
+
+        # Use the ledger's existing verified, read-only row reader. It retains
+        # the ledger's portable lock and hash-chain validation; this code adds
+        # no new lock and never writes to the ledger.
         if uncertainty_ledger is not None:
-            for index, item in enumerate(getattr(uncertainty_ledger, "events", [])):
-                if isinstance(item, dict):
-                    self.ingest_item(str(item.get("id") or f"uncertainty:{index}"),
-                                     json.dumps(item, ensure_ascii=False, default=str),
-                                     ["uncertainty", str(item.get("event") or "observation")],
-                                     trust_status="OBSERVED")
-                    count += 1
+            reader = getattr(uncertainty_ledger, "_rows", None)
+            try:
+                ledger_rows = reader() if callable(reader) else []
+            except (OSError, ValueError, TypeError) as exc:
+                ledger_rows = []
+                warnings.append(f"uncertainty_ledger_unavailable:{type(exc).__name__}")
+            for index, event in enumerate(ledger_rows):
+                if not isinstance(event, dict):
+                    continue
+                payload = event.get("payload")
+                payload = payload if isinstance(payload, dict) else {}
+                concepts = ["uncertainty", str(event.get("event_type") or "observation")]
+                concepts.extend(
+                    str(value) for value in payload.get("concepts", [])
+                    if isinstance(value, str)
+                ) if isinstance(payload.get("concepts"), list) else None
+                identifier = str(
+                    payload.get("id") or payload.get("belief_id")
+                    or f"uncertainty:{event.get('sequence', index)}"
+                )
+                self.ingest_item(
+                    identifier, json.dumps(event, ensure_ascii=False, default=str),
+                    concepts, memory_id=payload.get("memory_id"),
+                    trust_status=str(
+                        payload.get("trust_status") or payload.get("trust") or "OBSERVED"
+                    ),
+                )
+                count += 1
+
+        return {"success": True, "items_synced": count,
+                "node_count": len(self.edges),
+                "edge_count": sum(len(v) for v in self.edges.values()) // 2,
+                "warnings": warnings}
         return {"success": True, "items_synced": count,
                 "node_count": len(self.edges), "edge_count": sum(len(v) for v in self.edges.values()) // 2}
