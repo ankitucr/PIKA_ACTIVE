@@ -94,7 +94,8 @@ def _symbol_record(node: ast.AST, source: str) -> dict[str, Any] | None:
     }
 
 
-def _analyze_file(path: Path, rel: str, repo: str, commit: str, license_id: str,\n                  parser_registry: LanguageParserRegistry | None = None) -> dict[str, Any]:
+def _analyze_file(path: Path, rel: str, repo: str, commit: str, license_id: str,
+                  parser_registry: LanguageParserRegistry | None = None) -> dict[str, Any]:
     raw = path.read_bytes()
     if not raw or len(raw) > MAX_SOURCE_BYTES or b"\x00" in raw:
         raise ValueError("empty, oversized, or binary source file")
@@ -222,7 +223,8 @@ def _make_fact(repo: str, commit: str, concept: str, statement: str, evidence: l
 class NativeEngineeringKnowledgeExtractor:
     """Extracts repository-specific engineering observations with provenance."""
 
-    def __init__(self, root: str | Path | None = None, *, concept_graph: Any = None,\n                 parser_registry: LanguageParserRegistry | None = None) -> None:
+    def __init__(self, root: str | Path | None = None, *, concept_graph: Any = None,
+                 parser_registry: LanguageParserRegistry | None = None) -> None:
         self.concept_graph = concept_graph
         self.parser_registry = parser_registry or LanguageParserRegistry()
         self.root = Path(root or Path(__file__).resolve().parents[1]).expanduser().resolve()
