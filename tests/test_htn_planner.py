@@ -181,3 +181,16 @@ def test_legacy_planner_subclass_without_super_keeps_plan_contract():
     result = LegacyPlanner().plan("inspect the repository")
     assert result["goal"] == "inspect the repository"
     assert "subtasks" in result and "execution_order" in result
+
+def test_all_phase63_components_keep_optional_legacy_defaults():
+    import inspect
+    from core.live_runtime import PIKALiveRuntime
+    from core.memory.concept_graph import AssociativeConceptGraph
+    from core.native_knowledge_extractor import NativeEngineeringKnowledgeExtractor
+
+    graph = AssociativeConceptGraph()
+    assert graph.items == {}
+    assert graph.edges == {}
+    assert graph.version_registry is None
+    assert NativeEngineeringKnowledgeExtractor().parser_registry is not None
+    assert inspect.signature(PIKALiveRuntime).parameters["root"].default is None
