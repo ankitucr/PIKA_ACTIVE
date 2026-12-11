@@ -108,11 +108,25 @@ class PIKALiveRuntime:
             strategy_weight_manager=self.strategy_weight_manager,
             concept_graph=self.concept_graph,
         )
-        if self.brain is not None and getattr(self.brain, "planner", None) is not None:
-            try:
-                self.brain.planner.htn_planner = self.htn_planner
-            except (AttributeError, TypeError):
-                pass
+        if self.brain is not None:
+            planner = getattr(self.brain, "planner", None)
+            if planner is not None:
+                try:
+                    planner.htn_planner = self.htn_planner
+                except (AttributeError, TypeError):
+                    pass
+            task_analyzer = getattr(self.brain, "task_analyzer", None)
+            if task_analyzer is not None:
+                try:
+                    task_analyzer.concept_graph = self.concept_graph
+                except (AttributeError, TypeError):
+                    pass
+            knowledge_extractor = getattr(self.brain, "native_engineering_knowledge", None)
+            if knowledge_extractor is not None:
+                try:
+                    knowledge_extractor.concept_graph = self.concept_graph
+                except (AttributeError, TypeError):
+                    pass
         self.consolidation_scheduler = ConsolidationScheduler(
             self.root,
             memory_manager=self.memory_manager,
