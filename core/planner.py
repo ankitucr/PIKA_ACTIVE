@@ -63,7 +63,7 @@ class Planner:
             memories
         )
 
-        return {
+        result = {
             "goal": task,
             "task_type": task_type,
             "complexity": complexity,
@@ -75,6 +75,16 @@ class Planner:
             "strategy": strategy,
             "memory_hints": memory_hints,
         }
+        if self.htn_planner is not None:
+            try:
+                result["htn_plan"] = self.htn_planner.decompose(
+                    {"name": task, "task_type": task_type, "goal": task},
+                    {"task_type": task_type, "task_cohort": task_type, "memories": memories},
+                )
+            except (TypeError, ValueError):
+                # Legacy planning remains available if optional HTN enrichment rejects input.
+                result["htn_plan"] = {"success": False, "error": "HTN_DECOMPOSITION_UNAVAILABLE"}
+        return result
 
     # ============================================================
     # TASK TYPE
