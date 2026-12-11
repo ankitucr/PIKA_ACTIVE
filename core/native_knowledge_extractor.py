@@ -492,7 +492,7 @@ class NativeEngineeringKnowledgeExtractor:
             "source_executed": False,
             "metrics": metrics,
             "facts": facts,
-            "files": [{k: x.get(k) for k in ("path", "sha256", "parse_status", "metrics", "test_file") if x.get(k) is not None} for x in records],
+            "files": [{k: x.get(k) for k in ("path", "sha256", "parse_status", "parser_mode", "trust_status", "metrics", "test_file") if x.get(k) is not None} for x in records],
             "errors": errors[:100],
             "limits": [
                 "This creates source-backed observations, not human-like semantic understanding.",
