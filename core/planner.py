@@ -5,6 +5,10 @@ from typing import Any
 
 
 class Planner:
+    def __init__(self, htn_planner: Any = None) -> None:
+        # Legacy Planner() construction remains fully supported.
+        self.htn_planner = htn_planner
+
     """
     Phase 30 Adaptive Planner.
 
@@ -75,7 +79,7 @@ class Planner:
             "strategy": strategy,
             "memory_hints": memory_hints,
         }
-        if self.htn_planner is not None:
+        if getattr(self, "htn_planner", None) is not None:
             try:
                 result["htn_plan"] = self.htn_planner.decompose(
                     {"name": task, "task_type": task_type, "goal": task},
