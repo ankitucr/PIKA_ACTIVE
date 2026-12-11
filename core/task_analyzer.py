@@ -20,6 +20,7 @@ class TaskAnalyzer:
         self,
         task: str,
         memories: dict[str, Any] | None = None,
+        concept_graph: Any = None,
     ) -> dict[str, Any]:
 
         text = task.lower().strip()
@@ -354,6 +355,27 @@ class TaskAnalyzer:
             tool_required,
         )
 
+        graph = concept_graph or self.concept_graph
+        verbs = list(dict.fromkeys(re.findall(
+            r"\\b(implement|build|create|develop|fix|debug|inspect|analyze|analyse|compare|test|verify|deploy|plan|review|extract|integrate|update|remove|add)\\b",
+            text,
+        )))
+        entities = list(dict.fromkeys(re.findall(
+            r"\\b(?:[A-Z][A-Za-z0-9_]*|[a-z_]+\\.py|[a-z_]+\\.json)\\b", task
+        )))[:30]
+        constraints = [marker for marker in (
+            "offline", "deterministic", "backward compatible", "no external",
+            "read-only", "production", "windows", "linux", "docker",
+        ) if marker in text]
+        dependencies = []
+        if "then" in text or "after" in text:
+            dependencies.append({"type": "sequence", "source": "earlier_action", "target": "later_action"})
+        associative = []
+        if graph is not None:
+            try:
+                associative = graph.recall(task, top_k=5, max_hops=2)
+            except (AttributeError, TypeError, ValueError):
+                associative = []
         return {
             "task": task,
             "task_type": task_type,
@@ -363,6 +385,13 @@ class TaskAnalyzer:
             "complexity": complexity,
             "strategy": strategy,
             "memory_available": bool(memories),
+            "intent_graph": {
+                "action_verbs": verbs,
+                "target_entities": entities,
+                "constraints": constraints,
+                "dependencies": dependencies,
+                "associative_concepts": associative,
+            },
         }
 
     @staticmethod
