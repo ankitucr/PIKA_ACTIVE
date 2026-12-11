@@ -41,6 +41,7 @@ class AssociativeConceptGraph:
         self._lock = threading.RLock()
         self.items: dict[str, dict[str, Any]] = {}
         self.edges: dict[str, dict[str, float]] = defaultdict(dict)
+        self.edge_relations: dict[str, dict[str, str]] = defaultdict(dict)
         self._load()
 
     def _load(self) -> None:
@@ -54,8 +55,17 @@ class AssociativeConceptGraph:
             return
         items = data.get("items", {})
         edges = data.get("edges", {})
+        relations = data.get("edge_relations", {})
         if isinstance(items, dict):
             self.items = {str(k): v for k, v in items.items() if isinstance(v, dict)}
+        if isinstance(relations, dict):
+            for source, targets in relations.items():
+                if isinstance(source, str) and isinstance(targets, dict):
+                    self.edge_relations[source] = {
+                        str(target): str(relation)[:80]
+                        for target, relation in targets.items()
+                        if isinstance(relation, str)
+                    }
         if isinstance(edges, dict):
             for source, targets in edges.items():
                 if isinstance(source, str) and isinstance(targets, dict):
@@ -69,7 +79,8 @@ class AssociativeConceptGraph:
         if self.path.is_symlink():
             raise ValueError("concept graph symlink rejected")
         payload = {"schema": self.SCHEMA, "items": self.items,
-                   "edges": {k: dict(v) for k, v in sorted(self.edges.items())}}
+                   "edges": {k: dict(v) for k, v in sorted(self.edges.items())},
+                   "edge_relations": {k: dict(v) for k, v in sorted(self.edge_relations.items())}}
         fd, name = tempfile.mkstemp(prefix=self.path.name + ".", suffix=".tmp", dir=str(self.path.parent))
         try:
             with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
@@ -115,14 +126,22 @@ class AssociativeConceptGraph:
         source, target = _concept(source_concept), _concept(target_concept)
         if not source or not target or source == target:
             raise ValueError("two distinct concepts are required")
+        if not isinstance(relation, str) or not relation.strip() or len(relation) > 80:
+            raise ValueError("relation must be non-empty text of at most 80 characters")
         if isinstance(weight, bool) or not isinstance(weight, (int, float)) or not math.isfinite(float(weight)) or not 0 < float(weight) <= 10:
             raise ValueError("weight must be finite and in (0, 10]")
-        key = source if relation == "co_occurs" else f"{source}::{str(relation)[:40]}"
+        relation = relation.strip()
         with self._lock:
-            self.edges.setdefault(key, {})[target] = min(10.0, self.edges[key].get(target, 0.0) + float(weight))
-            self.edges.setdefault(target, {})[key] = min(10.0, self.edges[target].get(key, 0.0) + float(weight))
+            self.edges.setdefault(source, {})[target] = min(
+                10.0, self.edges[source].get(target, 0.0) + float(weight)
+            )
+            self.edges.setdefault(target, {})[source] = min(
+                10.0, self.edges[target].get(source, 0.0) + float(weight)
+            )
+            self.edge_relations.setdefault(source, {})[target] = relation
+            self.edge_relations.setdefault(target, {})[source] = relation
             self._persist()
-        return {"source": source, "target": target, "relation": str(relation),
+        return {"source": source, "target": target, "relation": relation,
                 "weight": float(weight)}
 
     def _stale(self, row: dict[str, Any]) -> bool:
