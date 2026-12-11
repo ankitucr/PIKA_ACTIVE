@@ -91,7 +91,7 @@ def _symbol_record(node: ast.AST, source: str) -> dict[str, Any] | None:
     }
 
 
-def _analyze_file(path: Path, rel: str, repo: str, commit: str, license_id: str) -> dict[str, Any]:
+def _analyze_file(path: Path, rel: str, repo: str, commit: str, license_id: str,\n                  parser_registry: LanguageParserRegistry | None = None) -> dict[str, Any]:
     raw = path.read_bytes()
     if not raw or len(raw) > MAX_SOURCE_BYTES or b"\x00" in raw:
         raise ValueError("empty, oversized, or binary source file")
@@ -108,11 +108,15 @@ def _analyze_file(path: Path, rel: str, repo: str, commit: str, license_id: str)
     if not rel.lower().endswith(".py"):
         suffix = Path(rel).suffix.lower()
         language = LANGUAGE_BY_SUFFIX.get(suffix, suffix.lstrip(".") or "unknown")
-        structural = LanguageParserRegistry().parse(language, source)
+        structural = (parser_registry or LanguageParserRegistry()).parse(language, source)
         structural.update({
             "path": rel, "repository": repo, "commit": commit,
             "sha256": record["sha256"], "bytes": len(raw),
             "source_executed": False,
+            "test_file": bool(re.search(
+                r"(^|/)(tests?|spec|specs|testing)(/|$)|(^|/)(test|spec)[^/]*\\.[^.]+$|_test\\.[^.]+$",
+                rel, re.I,
+            )),
         })
         return {**record, **structural, "license_id": record["license_id"],
                 "trust_status": "OBSERVED_NOT_YET_VERIFIED_FOR_REUSE"}
@@ -184,6 +188,8 @@ def _evidence(file_record: dict[str, Any], *, symbol: dict[str, Any] | None = No
         "sha256": file_record["sha256"],
         "license_id": file_record["license_id"],
         "source_executed": False,
+        "parser_mode": file_record.get("parser_mode", "unknown"),
+        "trust_status": file_record.get("trust_status", "OBSERVED_NOT_YET_VERIFIED_FOR_REUSE"),
     }
     if symbol:
         item.update({k: symbol.get(k) for k in ("kind", "name", "signature", "line_start", "line_end", "docstring", "source_excerpt") if symbol.get(k) is not None})
@@ -212,8 +218,9 @@ def _make_fact(repo: str, commit: str, concept: str, statement: str, evidence: l
 class NativeEngineeringKnowledgeExtractor:
     """Extracts repository-specific engineering observations with provenance."""
 
-    def __init__(self, root: str | Path | None = None, *, concept_graph: Any = None) -> None:
+    def __init__(self, root: str | Path | None = None, *, concept_graph: Any = None,\n                 parser_registry: LanguageParserRegistry | None = None) -> None:
         self.concept_graph = concept_graph
+        self.parser_registry = parser_registry or LanguageParserRegistry()
         self.root = Path(root or Path(__file__).resolve().parents[1]).expanduser().resolve()
         self.data = self.root / "data"
         self.corpus = self.data / "github_code_corpus"
@@ -252,7 +259,7 @@ class NativeEngineeringKnowledgeExtractor:
                 source_path.resolve().relative_to(repo_dir.resolve())
                 if not source_path.is_file() or source_path.is_symlink():
                     raise FileNotFoundError("registered source file missing or symlink")
-                record = _analyze_file(source_path, rel, repo, commit, str(meta.get("license_id", "NOASSERTION")))
+                record = _analyze_file(\n                    source_path, rel, repo, commit,\n                    str(meta.get("license_id", "NOASSERTION")),\n                    parser_registry=self.parser_registry,\n                )
                 # Require the corpus bytes to match the acquisition manifest. Never silently analyze stale content.
                 expected = str(item.get("sha256", ""))
                 if expected and record["sha256"] != expected:
@@ -270,6 +277,7 @@ class NativeEngineeringKnowledgeExtractor:
                         json.dumps(record, ensure_ascii=False, default=str),
                         concepts=concepts,
                         source_path=rel,
+                        memory_id=f"repo:{repo}:{commit}:{rel}",
                         trust_status="OBSERVED_NOT_YET_VERIFIED_FOR_REUSE",
                     )
             except Exception as exc:
