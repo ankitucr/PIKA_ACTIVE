@@ -160,7 +160,8 @@ def test_legacy_task_analyzer_constructor_and_subclass_without_super():
     analyzer = TaskAnalyzer()
     result = analyzer.analyze("implement a small deterministic parser")
     assert "intent_graph" in result
-    assert isinstance(result["intent_graph"]["action_verbs"], list)
+    assert "implement" in result["intent_graph"]["action_verbs"]
+    assert isinstance(result["intent_graph"]["target_entities"], list)
 
     class LegacyAnalyzer(TaskAnalyzer):
         def __init__(self):
