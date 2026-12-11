@@ -361,11 +361,11 @@ class TaskAnalyzer:
 
         graph = concept_graph or getattr(self, "concept_graph", None)
         verbs = list(dict.fromkeys(re.findall(
-            r"\\b(implement|build|create|develop|fix|debug|inspect|analyze|analyse|compare|test|verify|deploy|plan|review|extract|integrate|update|remove|add)\\b",
+            r"(?<![A-Za-z0-9_])(implement|build|create|develop|fix|debug|inspect|analyze|analyse|compare|test|verify|deploy|plan|review|extract|integrate|update|remove|add)(?![A-Za-z0-9_])",
             text,
         )))
         entities = list(dict.fromkeys(re.findall(
-            r"\\b(?:[A-Z][A-Za-z0-9_]*|[a-z_]+\\.py|[a-z_]+\\.json)\\b", task
+            r"(?<![A-Za-z0-9_])(?:[A-Z][A-Za-z0-9_]*|[a-z_]+[.]py|[a-z_]+[.]json)(?![A-Za-z0-9_])", task
         )))[:30]
         constraints = [marker for marker in (
             "offline", "deterministic", "backward compatible", "no external",
