@@ -96,6 +96,7 @@ def _symbol_record(node: ast.AST, source: str) -> dict[str, Any] | None:
 
 def _analyze_file(path: Path, rel: str, repo: str, commit: str, license_id: str,
                   parser_registry: LanguageParserRegistry | None = None) -> dict[str, Any]:
+    rel = PurePosixPath(str(rel).replace(chr(92), "/")).as_posix()
     raw = path.read_bytes()
     if not raw or len(raw) > MAX_SOURCE_BYTES or b"\x00" in raw:
         raise ValueError("empty, oversized, or binary source file")
