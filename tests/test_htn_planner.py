@@ -35,13 +35,13 @@ def _nested_planner():
         ), "release",
     ))
     planner.register_method(HTNMethod(
-        "build-primary", "build_unit", (
+        "01-build-primary", "build_unit", (
             HTNTask("fetch", "Fetch source"),
             HTNTask("compile", "Compile source", dependencies=("fetch",)),
         ), "primary",
     ))
     planner.register_method(HTNMethod(
-        "build-fallback", "build_unit", (
+        "02-build-fallback", "build_unit", (
             HTNTask("fetch", "Fetch source"),
             HTNTask("compile-alt", "Compile with fallback toolchain",
                     dependencies=("fetch",)),
@@ -82,7 +82,7 @@ def test_replan_after_completed_prerequisites_uses_alternate_nested_method():
         plan, "build-unit/compile", "primary compiler failed", {}
     )
     assert replacement["success"] is True
-    assert replacement["selected_methods"]["build-unit"] == "build-fallback"
+    assert replacement["selected_methods"]["build-unit"] == "02-build-fallback"
     assert replacement["preserved_completed_steps"] == [
         "build-unit/fetch", "prepare"
     ]
@@ -93,7 +93,7 @@ def test_replan_after_completed_prerequisites_uses_alternate_nested_method():
     assert "build-unit/fetch" not in replacement["execution_order"]
     assert "build-unit/compile-alt" in replacement["execution_order"]
     assert replacement["penalized_method"] == {
-        "goal": "build_unit", "method_id": "build-primary"
+        "goal": "build_unit", "method_id": "01-build-primary"
     }
 
     # The failed alternative is penalized only for this attempt. If the
