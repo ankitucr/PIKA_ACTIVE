@@ -266,7 +266,11 @@ class NativeEngineeringKnowledgeExtractor:
                 source_path.resolve().relative_to(repo_dir.resolve())
                 if not source_path.is_file() or source_path.is_symlink():
                     raise FileNotFoundError("registered source file missing or symlink")
-                record = _analyze_file(\n                    source_path, rel, repo, commit,\n                    str(meta.get("license_id", "NOASSERTION")),\n                    parser_registry=self.parser_registry,\n                )
+                record = _analyze_file(
+                    source_path, rel, repo, commit,
+                    str(meta.get("license_id", "NOASSERTION")),
+                    parser_registry=self.parser_registry,
+                )
                 # Require the corpus bytes to match the acquisition manifest. Never silently analyze stale content.
                 expected = str(item.get("sha256", ""))
                 if expected and record["sha256"] != expected:
