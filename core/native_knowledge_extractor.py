@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from core.native_multilang_analyzer import analyze_source as analyze_multilanguage_source
+from core.native_multilang_analyzer import LanguageParserRegistry, LANGUAGE_BY_SUFFIX
 
 SCHEMA = "pika.native_engineering_knowledge.v1"
 SKIP_PARTS = {
@@ -106,11 +106,16 @@ def _analyze_file(path: Path, rel: str, repo: str, commit: str, license_id: str)
         "source_executed": False,
     }
     if not rel.lower().endswith(".py"):
-        structural = analyze_multilanguage_source(
-            source, rel, repository=repo, commit=commit,
-            expected_sha256=record["sha256"],
-        )
-        return {**record, **structural, "license_id": record["license_id"]}
+        suffix = Path(rel).suffix.lower()
+        language = LANGUAGE_BY_SUFFIX.get(suffix, suffix.lstrip(".") or "unknown")
+        structural = LanguageParserRegistry().parse(language, source)
+        structural.update({
+            "path": rel, "repository": repo, "commit": commit,
+            "sha256": record["sha256"], "bytes": len(raw),
+            "source_executed": False,
+        })
+        return {**record, **structural, "license_id": record["license_id"],
+                "trust_status": "OBSERVED_NOT_YET_VERIFIED_FOR_REUSE"}
     try:
         tree = ast.parse(source, filename=rel)
     except (SyntaxError, ValueError) as exc:
