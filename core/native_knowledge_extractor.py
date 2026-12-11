@@ -36,9 +36,11 @@ def _sha(raw: bytes) -> str:
 
 
 def _safe_rel(value: str) -> str:
-    normalized = value.replace("\\\\", "/")
+    normalized = value.replace(chr(92), "/")
     p = PurePosixPath(normalized)
-    if p.is_absolute() or not p.parts or any(x in {"", ".", ".."} for x in p.parts):
+    if (p.is_absolute() or normalized.startswith("//")
+            or re.match(r"^[A-Za-z]:", normalized)
+            or not p.parts or any(x in {"", ".", ".."} for x in p.parts)):
         raise ValueError(f"unsafe repository path: {value!r}")
     if any(part.lower() in SKIP_PARTS for part in p.parts):
         raise ValueError(f"excluded repository path: {value!r}")
@@ -115,7 +117,7 @@ def _analyze_file(path: Path, rel: str, repo: str, commit: str, license_id: str,
             "sha256": record["sha256"], "bytes": len(raw),
             "source_executed": False,
             "test_file": bool(re.search(
-                r"(^|/)(tests?|spec|specs|testing)(/|$)|(^|/)(test|spec)[^/]*\\.[^.]+$|_test\\.[^.]+$",
+                r"(^|/)(tests?|spec|specs|testing)(/|$)|(^|/)(test|spec)[^/]*[.][^.]+$|_test[.][^.]+$",
                 rel, re.I,
             )),
         })
