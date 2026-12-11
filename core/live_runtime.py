@@ -95,6 +95,24 @@ class PIKALiveRuntime:
             uncertainty_ledger=self.uncertainty_ledger,
         )
         self.strategy_weight_manager = StrategyWeightManager(self.memory_manager)
+        from core.memory.concept_graph import AssociativeConceptGraph
+        from core.cognition.htn_planner import HTNPlanner
+        self.concept_graph = AssociativeConceptGraph(
+            self.root / "data" / "associative_concept_graph.json",
+            version_registry=self.version_registry,
+        )
+        self.concept_graph.sync_from_runtime(
+            self.memory_manager, uncertainty_ledger=self.uncertainty_ledger
+        )
+        self.htn_planner = HTNPlanner(
+            strategy_weight_manager=self.strategy_weight_manager,
+            concept_graph=self.concept_graph,
+        )
+        if self.brain is not None and getattr(self.brain, "planner", None) is not None:
+            try:
+                self.brain.planner.htn_planner = self.htn_planner
+            except (AttributeError, TypeError):
+                pass
         self.consolidation_scheduler = ConsolidationScheduler(
             self.root,
             memory_manager=self.memory_manager,
@@ -1055,6 +1073,11 @@ class PIKALiveRuntime:
             "mission": base.get("mission", "True Evolution through Verified Self-Improvement"),
             "ledger": base.get("ledger", {}),
             "python_file_count": base.get("python_file_count"),
+            "concept_graph": {
+                "nodes": len(self.concept_graph.edges),
+                "edges": sum(len(v) for v in self.concept_graph.edges.values()) // 2,
+                "items": len(self.concept_graph.items),
+            },
             "memory": {
                 "episodes": len(getattr(memory, "episodes", [])),
                 "failures": len(getattr(memory, "failures", [])),
@@ -1100,6 +1123,18 @@ class PIKALiveRuntime:
             return data if isinstance(data, dict) else {"goals": []}
         except (OSError, ValueError) as exc:
             return {"goals": [], "error": f"Goal queue unreadable: {type(exc).__name__}"}
+
+    def associative_recall(self, query: str, *, top_k: int = 8,
+                           max_hops: int = 2, include_stale: bool = False) -> list[dict[str, Any]]:
+        return self.concept_graph.recall(
+            query, top_k=top_k, max_hops=max_hops, include_stale=include_stale
+        )
+
+    def plan_goal(self, goal: str) -> dict[str, Any]:
+        return self.htn_planner.decompose(
+            {"name": goal, "goal": goal},
+            {"task_cohort": "general", "memory": self.memory_manager.stats()},
+        )
 
     def memory_status(self) -> dict[str, Any]:
         return {
