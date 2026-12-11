@@ -153,3 +153,30 @@ def test_htn_constructor_and_legacy_planner_constructor_compatibility():
     assert legacy.htn_planner is None
     assert legacy.plan("analyse a task")["goal"] == "analyse a task"
     assert Planner(htn_planner=HTNPlanner()).plan("build an API")["htn_plan"]["success"]
+
+def test_legacy_task_analyzer_constructor_and_subclass_without_super():
+    from core.task_analyzer import TaskAnalyzer
+
+    analyzer = TaskAnalyzer()
+    result = analyzer.analyze("implement a small deterministic parser")
+    assert "intent_graph" in result
+    assert isinstance(result["intent_graph"]["action_verbs"], list)
+
+    class LegacyAnalyzer(TaskAnalyzer):
+        def __init__(self):
+            pass
+
+    legacy = LegacyAnalyzer()
+    assert legacy.analyze("inspect the repository")["intent_graph"]["target_entities"] == []
+
+
+def test_legacy_planner_subclass_without_super_keeps_plan_contract():
+    from core.planner import Planner
+
+    class LegacyPlanner(Planner):
+        def __init__(self):
+            pass
+
+    result = LegacyPlanner().plan("inspect the repository")
+    assert result["goal"] == "inspect the repository"
+    assert "subtasks" in result and "execution_order" in result
