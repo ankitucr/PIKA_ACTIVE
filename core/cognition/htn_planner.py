@@ -175,6 +175,13 @@ class HTNPlanner:
             return {"success": False, "error": "INVALID_METHOD_DAG",
                     "goal": key, "method_id": selected.method_id,
                     "detail": str(exc)}
+        facts = self._facts(context)
+        for task in ordered:
+            missing = sorted(set(task.preconditions) - facts)
+            if missing:
+                return {"success": False, "error": "TASK_PRECONDITIONS_UNSATISFIED",
+                        "goal": key, "method_id": selected.method_id,
+                        "task_id": task.task_id, "missing_preconditions": missing}
 
         method_path = prefix or "goal:" + key
         tree = {"id": method_path, "goal": key, "kind": "compound",
