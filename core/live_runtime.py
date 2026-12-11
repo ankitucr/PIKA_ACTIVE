@@ -28,7 +28,7 @@ class PIKALiveRuntime:
 
     def __init__(
         self,
-        root: str | Path,
+        root: str | Path | None = None,
         *,
         brain: Any = None,
         memory: Any = None,
@@ -45,7 +45,7 @@ class PIKALiveRuntime:
         result_runner_error: str | None = None,
         allow_external_synthesis: bool = False,
     ) -> None:
-        self.root = Path(root).expanduser().resolve()
+        self.root = Path(root or Path(__file__).resolve().parents[1]).expanduser().resolve()
         if not self.root.is_dir():
             raise ValueError(f"PIKA project root does not exist: {self.root}")
         self.brain = brain
