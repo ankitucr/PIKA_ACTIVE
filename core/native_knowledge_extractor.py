@@ -36,7 +36,8 @@ def _sha(raw: bytes) -> str:
 
 
 def _safe_rel(value: str) -> str:
-    p = PurePosixPath(value)
+    normalized = value.replace("\\\\", "/")
+    p = PurePosixPath(normalized)
     if p.is_absolute() or not p.parts or any(x in {"", ".", ".."} for x in p.parts):
         raise ValueError(f"unsafe repository path: {value!r}")
     if any(part.lower() in SKIP_PARTS for part in p.parts):
@@ -123,7 +124,7 @@ def _analyze_file(path: Path, rel: str, repo: str, commit: str, license_id: str,
     try:
         tree = ast.parse(source, filename=rel)
     except (SyntaxError, ValueError) as exc:
-        return {**record, "language": "python", "parse_status": "syntax_error", "parser_mode": "python_ast", "parse_error": str(exc)[:300], "symbols": [], "imports": [], "metrics": {}}
+        return {**record, "language": "python", "parse_status": "syntax_error", "parser_mode": "python_ast", "trust_status": "OBSERVED_NOT_YET_VERIFIED_FOR_REUSE", "parse_error": str(exc)[:300], "symbols": [], "imports": [], "metrics": {}}
 
     nodes = list(ast.walk(tree))
     imports: list[str] = []
@@ -158,6 +159,7 @@ def _analyze_file(path: Path, rel: str, repo: str, commit: str, license_id: str,
         "language": "python",
         "parse_status": "parsed",
         "parser_mode": "python_ast",
+        "trust_status": "OBSERVED_NOT_YET_VERIFIED_FOR_REUSE",
         "module_docstring": module_doc[:1600],
         "imports": sorted(set(imports))[:200],
         "symbols": symbols[:500],
