@@ -3,7 +3,9 @@ from typing import Any
 
 
 class TaskAnalyzer:
-    concept_graph: Any = None
+    def __init__(self, concept_graph: Any = None) -> None:
+        self.concept_graph = concept_graph
+
     """
     Phase 27 task intelligence.
 
@@ -357,7 +359,7 @@ class TaskAnalyzer:
             tool_required,
         )
 
-        graph = concept_graph or self.concept_graph
+        graph = concept_graph or getattr(self, "concept_graph", None)
         verbs = list(dict.fromkeys(re.findall(
             r"\\b(implement|build|create|develop|fix|debug|inspect|analyze|analyse|compare|test|verify|deploy|plan|review|extract|integrate|update|remove|add)\\b",
             text,
