@@ -3,9 +3,6 @@ from typing import Any
 
 
 class TaskAnalyzer:
-    def __init__(self, concept_graph: Any = None) -> None:
-        self.concept_graph = concept_graph
-
     """
     Phase 27 task intelligence.
 
@@ -19,6 +16,9 @@ class TaskAnalyzer:
         5. Planning
         6. General analysis / reasoning
     """
+
+    def __init__(self, concept_graph: Any = None) -> None:
+        self.concept_graph = concept_graph
 
     def analyze(
         self,
