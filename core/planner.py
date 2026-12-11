@@ -5,10 +5,6 @@ from typing import Any
 
 
 class Planner:
-    def __init__(self, htn_planner: Any = None) -> None:
-        # Legacy Planner() construction remains fully supported.
-        self.htn_planner = htn_planner
-
     """
     Phase 30 Adaptive Planner.
 
@@ -24,6 +20,10 @@ class Planner:
     The planner is deterministic and lightweight.
     The actual intelligent execution remains with the worker.
     """
+
+    def __init__(self, htn_planner: Any = None) -> None:
+        # Legacy Planner() construction remains fully supported.
+        self.htn_planner = htn_planner
 
     def plan(
         self,
