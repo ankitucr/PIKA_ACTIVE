@@ -97,7 +97,7 @@ class AssociativeConceptGraph:
         normalized = list(dict.fromkeys(x for x in found if x))[:100]
         row = {"item_id": item_id.strip(), "text": text[:20000],
                "tokens": _tokens(text)[:4000], "concepts": normalized,
-               "source_path": str(source_path).replace("\\\\", "/") if source_path else None,
+               "source_path": str(source_path).replace("\\", "/") if source_path else None,
                "memory_id": memory_id, "trust_status": str(trust_status)[:100]}
         with self._lock:
             self.items[row["item_id"]] = row
