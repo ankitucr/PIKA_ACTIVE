@@ -40,3 +40,53 @@ def test_persistence_and_utf8_posix_path(tmp_path):
     row = restored.recall("résumé")[0]
     assert row["source_path"] == "src/café.py"
     assert row["trust_status"] == "OBSERVED_NOT_YET_VERIFIED_FOR_REUSE"
+
+
+
+def test_sync_from_runtime_indexes_failures_claims_and_uncertainty(tmp_path):
+    class Memory:
+        def retrieve_history(self):
+            return {
+                "failures": [{"id": "failure-7", "summary": "socket reconnect failed",
+                              "memory_id": "failure-memory"}],
+                "lessons": [{"id": "lesson-3", "summary": "bounded retry backoff"}],
+                "knowledge": [],
+                "episodes": [],
+                "skills": [],
+            }
+
+    class Ledger:
+        def _rows(self):
+            return [{
+                "sequence": 1,
+                "event_type": "belief",
+                "payload": {"belief_id": "belief-1", "summary": "socket timeout uncertainty"},
+            }]
+
+    graph = AssociativeConceptGraph(tmp_path / "synced.json")
+    report = graph.sync_from_runtime(
+        Memory(),
+        knowledge_store={"claims": [{
+            "claim_id": "claim-9",
+            "statement": "socket reconnect behavior is transport dependent",
+            "status": "UNVERIFIED_RESEARCH_OBSERVATION",
+        }]},
+        uncertainty_ledger=Ledger(),
+    )
+    assert report["success"] is True
+    assert report["items_synced"] == 4
+    assert any(row["item_id"] == "failure-7" for row in graph.recall("socket"))
+    assert any(row["item_id"] == "claim-9" for row in graph.recall("transport"))
+    claim = next(row for row in graph.recall("transport") if row["item_id"] == "claim-9")
+    assert claim["trust_status"] == "OBSERVED_NOT_YET_VERIFIED_FOR_REUSE"
+    assert any(row["item_id"] == "belief-1" for row in graph.recall("uncertainty"))
+
+
+def test_structural_edges_persist_with_relation_labels(tmp_path):
+    path = tmp_path / "structural.json"
+    graph = AssociativeConceptGraph(path)
+    graph.ingest_item("claim", "transport timeout observation", ["transport"])
+    graph.link_concepts("transport", "socket", relation="depends_on", weight=1.5)
+    restored = AssociativeConceptGraph(path)
+    assert restored.edge_relations["transport"]["socket"] == "depends_on"
+    assert restored.recall("socket", max_hops=1)
