@@ -46,6 +46,18 @@ def _dangerous(source: str) -> set[str]:
     return findings
 
 
+def unified_source_diff(target: str, baseline: str, candidate: str) -> str:
+    """Render a platform-neutral unified diff without changing source hash inputs."""
+    baseline_lf = baseline.replace("\r\n", "\n").replace("\r", "\n")
+    candidate_lf = candidate.replace("\r\n", "\n").replace("\r", "\n")
+    return "".join(difflib.unified_diff(
+        baseline_lf.splitlines(keepends=True),
+        candidate_lf.splitlines(keepends=True),
+        fromfile=f"baseline/{target}",
+        tofile=f"candidate/{target}",
+    ))
+
+
 class PatchValidator:
     """Validate a proposal against one exact baseline; never performs writes."""
 
@@ -80,10 +92,8 @@ class PatchValidator:
             )
             if introduced:
                 raise ValueError("forbidden patterns introduced: " + ", ".join(introduced))
-            diff = "".join(difflib.unified_diff(
-                baseline.splitlines(keepends=True), candidate.splitlines(keepends=True),
-                fromfile=f"baseline/{target}", tofile=f"candidate/{target}",
-            ))
+            # Hash the exact baseline text (including CRLF); normalize only diff presentation.
+            diff = unified_source_diff(target, baseline, candidate)
             supplied = request.get("diff")
             if supplied is not None and supplied != diff:
                 raise ValueError("provider diff does not match the actual source transformation")

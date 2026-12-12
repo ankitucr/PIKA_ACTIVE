@@ -22,9 +22,9 @@ from core.synthesis.provider import (
 
 def _project(root: Path, filename: str, source: str) -> Path:
     (root / "core").mkdir(parents=True, exist_ok=True)
-    (root / "core" / "__init__.py").write_text("", encoding="utf-8")
+    (root / "core" / "__init__.py").write_bytes(b"")
     target = root / "core" / filename
-    target.write_text(source, encoding="utf-8")
+    target.write_bytes(source.encode("utf-8"))
     (root / "tests").mkdir(exist_ok=True)
     (root / "tests" / "__init__.py").write_text("", encoding="utf-8")
     return target
@@ -198,6 +198,7 @@ def test_three_seeded_bug_classes_complete_native_red_patch_green_fitness_stage(
 
     assert result["success"] is True, (
         f"status={result.get('status')}, "
+        f"red_outcome={result.get('red', {}).get('outcome')}, "
         f"green_error={result.get('green', {}).get('error')}, "
         f"green_reason={result.get('green', {}).get('green_reason')}, "
         f"fitness_errors={result.get('green', {}).get('fitness_gate', {}).get('errors')}, "
@@ -218,7 +219,7 @@ def test_three_seeded_bug_classes_complete_native_red_patch_green_fitness_stage(
     assert fitness["candidate_metrics"]["peak_memory_bytes"] > 0
     assert fitness["baseline_metrics"]["peak_memory_bytes"] > 0
     assert result["staged"]["promotion_allowed"] is False
-    assert (project / target).read_text(encoding="utf-8") == source
+    assert (project / target).read_bytes() == source.encode("utf-8")
 
     metadata_path = (
         pipeline.engine.candidates
@@ -229,6 +230,79 @@ def test_three_seeded_bug_classes_complete_native_red_patch_green_fitness_stage(
     phase60 = metadata["phase60"]
     assert phase60["synthesis_mode"] == "native"
     assert phase60["external_ai_bypassed"] is True
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
+def test_native_verified_pipeline_preserves_lf_and_crlf_baseline_bytes(tmp_path, newline):
+    source = newline.join([
+        "def collect(item, items=[]):",
+        "    items.append(item)",
+        "    return list(items)",
+        "",
+    ])
+    project = tmp_path / "newline-project"
+    project.mkdir()
+    target_file = _project(project, "newline_case.py", source)
+    original_bytes = source.encode("utf-8")
+    original_sha = hashlib.sha256(original_bytes).hexdigest()
+
+    pipeline = VerifiedPatchPipeline(
+        project,
+        knowledge_dir=tmp_path / "newline-knowledge",
+        timeout=30,
+    )
+    result = pipeline.run_hypothesis({
+        "hypothesis_id": "newline-baseline-regression",
+        "target": "core/newline_case.py",
+        "question": "Verify exact-byte baseline hashing across newline conventions",
+        "rule_id": "mutable_default_argument_v1",
+        "symbol": "collect",
+        "test_spec": {
+            "module": "core.newline_case",
+            "function": "collect",
+            "calls": [{"args": ["a"]}, {"args": ["b"]}],
+            "expected": [["a"], ["b"]],
+        },
+    })
+
+    assert result["success"] is True, (
+        f"status={result.get('status')}, "
+        f"red_reason={result.get('red', {}).get('reason')}, "
+        f"red_outcome={result.get('red', {}).get('outcome')}, "
+        f"patch_error={result.get('patch', {}).get('error')}, "
+        f"green_error={result.get('green', {}).get('error')}"
+    )
+    assert result["status"] == "STAGED_VERIFIED_LOCAL"
+    assert result["red"]["status"] == "RED_REPRODUCED"
+    assert result["patch"]["success"] is True
+    assert result["green"]["state"] == "GREEN_VERIFIED"
+    assert result["green"]["fitness_gate"]["passed"] is True
+    assert result["staged"]["promotion_allowed"] is False
+    assert target_file.read_bytes() == original_bytes
+
+    test = result["test"]
+    assert test["baseline_sha256"] == original_sha
+    baseline_root = Path(test["baseline_root"])
+    assert (baseline_root / "core/newline_case.py").read_bytes() == original_bytes
+    test_file = baseline_root / test["test_path"]
+    assert hashlib.sha256(test_file.read_bytes()).hexdigest() == test["test_sha256"]
+    assert b"\r" not in test_file.read_bytes()
+
+    patch = result["patch"]
+    assert patch["baseline_sha256"] == original_sha
+    assert "\r" not in patch["diff"]
+
+    metadata_path = (
+        pipeline.engine.candidates
+        / result["staged"]["candidate_id"]
+        / "candidate.json"
+    )
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    candidate_file = Path(metadata["workspace"]) / "core/newline_case.py"
+    candidate_bytes = candidate_file.read_bytes()
+    assert metadata["base_sha256"] == original_sha
+    assert hashlib.sha256(candidate_bytes).hexdigest() == metadata["candidate_sha256"]
+    assert candidate_bytes == patch["candidate_source"].encode("utf-8")
 
 
 def test_phase59_resource_governor_pressure_throttles_pipeline_cycle(tmp_path, monkeypatch):

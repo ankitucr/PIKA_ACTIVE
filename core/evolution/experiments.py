@@ -300,7 +300,8 @@ class CandidateExperimentEngine:
             target_file = workspace.joinpath(*target_path.parts)
             target_file.parent.mkdir(parents=True, exist_ok=True)
             temp = target_file.with_name(target_file.name + ".phase37.tmp")
-            with temp.open("x", encoding="utf-8") as stream:
+            # Candidate hashes are over UTF-8 bytes; avoid OS newline translation on Windows.
+            with temp.open("x", encoding="utf-8", newline="") as stream:
                 stream.write(candidate_text)
                 stream.flush()
                 os.fsync(stream.fileno())

@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import abc
-import difflib
 import hashlib
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterable
 
 from .ast_catalog import AstTransformCatalog
 from .pattern_synthesizer import NativePatternSynthesizer
+from .patch_validator import unified_source_diff
 from .test_generator import build_reproduction_test
 
 
@@ -46,12 +46,7 @@ class NativeRuleSynthesisProvider(SynthesisProvider):
 
     @staticmethod
     def _diff(path: str, baseline: str, candidate: str) -> str:
-        return "".join(difflib.unified_diff(
-            baseline.splitlines(keepends=True),
-            candidate.splitlines(keepends=True),
-            fromfile=f"baseline/{path}",
-            tofile=f"candidate/{path}",
-        ))
+        return unified_source_diff(path, baseline, candidate)
 
     def generate_patch(self, request: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(request, dict):
