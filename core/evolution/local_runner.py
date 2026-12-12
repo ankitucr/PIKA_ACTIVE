@@ -19,7 +19,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[2]
 SANDBOX_VENV = ROOT / ".sandbox_venv"
 ISOLATION = "local_venv_best_effort"
-_KEEP_ENV = ("PATH", "PREFIX", "LD_PRELOAD", "LANG", "LC_ALL")
+_KEEP_ENV = ("PATH", "PREFIX", "LD_PRELOAD", "LANG", "LC_ALL", "SYSTEMROOT", "WINDIR", "TEMP", "TMP")
 _ALLOWED_MODULES = {"pytest", "unittest"}
 _SECRET = re.compile(r"(?i)(api[_-]?key|access[_-]?token|token|password|secret)\s*[:=]\s*\S+|bearer\s+\S+")
 DIAGNOSTIC_OUTPUT_LIMIT = 30_000
