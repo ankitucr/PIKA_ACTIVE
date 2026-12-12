@@ -112,7 +112,7 @@ def _analyze_file(path: Path, rel: str, repo: str, commit: str, license_id: str,
     }
     registry = parser_registry or LanguageParserRegistry()
     suffix = Path(rel).suffix.lower()
-    language = LANGUAGE_BY_SUFFIX.get(suffix, suffix.lstrip(".") or "unknown")
+    language = "python" if suffix == ".py" else LANGUAGE_BY_SUFFIX.get(suffix, suffix.lstrip(".") or "unknown")
     # Every supported language, including Python, passes through the same
     # registry boundary. Python retains the richer AST evidence below.
     parser_result = registry.parse(language, source)
