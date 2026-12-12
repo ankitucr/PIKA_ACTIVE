@@ -231,7 +231,7 @@ def test_three_seeded_bug_classes_complete_native_red_patch_green_fitness_stage(
     assert phase60["external_ai_bypassed"] is True
 
 
-@pytest.mark.parametrize("newline", ["\\n", "\\r\\n"], ids=["lf", "crlf"])
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
 def test_native_verified_pipeline_preserves_lf_and_crlf_baseline_bytes(tmp_path, newline):
     source = newline.join([
         "def collect(item, items=[]):",
@@ -284,11 +284,11 @@ def test_native_verified_pipeline_preserves_lf_and_crlf_baseline_bytes(tmp_path,
     assert (baseline_root / "core/newline_case.py").read_bytes() == original_bytes
     test_file = baseline_root / test["test_path"]
     assert hashlib.sha256(test_file.read_bytes()).hexdigest() == test["test_sha256"]
-    assert b"\\r" not in test_file.read_bytes()
+    assert b"\r" not in test_file.read_bytes()
 
     patch = result["patch"]
     assert patch["baseline_sha256"] == original_sha
-    assert "\\r" not in patch["diff"]
+    assert "\r" not in patch["diff"]
 
     metadata_path = (
         pipeline.engine.candidates
