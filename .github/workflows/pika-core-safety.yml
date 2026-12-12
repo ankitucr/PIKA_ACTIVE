@@ -271,7 +271,7 @@ jobs:
             --timeout 15 \
             --acknowledge-untrusted-sandbox
 
-      - name: Run Phase 62 regression tests inside the networkless read-only image
+      - name: Run Phase 62 and Phase 63 regressions inside the networkless read-only image
         shell: bash
         run: |
           docker run --rm --network none --read-only \
@@ -283,4 +283,7 @@ jobs:
             tests/test_versioned_memory.py \
             tests/test_strategy_weights.py \
             tests/test_consolidation_scheduler.py \
-            tests/test_skill_compilation_shadow.py
+            tests/test_skill_compilation_shadow.py \
+            tests/test_concept_graph_recall.py \
+            tests/test_htn_planner.py \
+            tests/test_extractor_parser_registry_wiring.py

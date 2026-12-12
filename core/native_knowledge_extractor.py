@@ -110,10 +110,15 @@ def _analyze_file(path: Path, rel: str, repo: str, commit: str, license_id: str,
         "license_id": license_id or "NOASSERTION",
         "source_executed": False,
     }
-    if not rel.lower().endswith(".py"):
-        suffix = Path(rel).suffix.lower()
-        language = LANGUAGE_BY_SUFFIX.get(suffix, suffix.lstrip(".") or "unknown")
-        structural = (parser_registry or LanguageParserRegistry()).parse(language, source)
+    registry = parser_registry or LanguageParserRegistry()
+    suffix = Path(rel).suffix.lower()
+    language = "python" if suffix == ".py" else LANGUAGE_BY_SUFFIX.get(suffix, suffix.lstrip(".") or "unknown")
+    # Every supported language, including Python, passes through the same
+    # registry boundary. Python retains the richer AST evidence below.
+    parser_result = registry.parse(language, source)
+    parser_mode = str(parser_result.get("parser_mode") or "heuristic_regex")
+    if language != "python":
+        structural = parser_result
         structural.update({
             "path": rel, "repository": repo, "commit": commit,
             "sha256": record["sha256"], "bytes": len(raw),
@@ -128,7 +133,9 @@ def _analyze_file(path: Path, rel: str, repo: str, commit: str, license_id: str,
     try:
         tree = ast.parse(source, filename=rel)
     except (SyntaxError, ValueError) as exc:
-        return {**record, "language": "python", "parse_status": "syntax_error", "parser_mode": "python_ast", "trust_status": "OBSERVED_NOT_YET_VERIFIED_FOR_REUSE", "parse_error": str(exc)[:300], "symbols": [], "imports": [], "metrics": {}}
+        return {**record, "language": "python", "parse_status": "syntax_error",
+                "parser_mode": parser_mode, "trust_status": "OBSERVED_NOT_YET_VERIFIED_FOR_REUSE",
+                "parse_error": str(exc)[:300], "symbols": [], "imports": [], "metrics": {}}
 
     nodes = list(ast.walk(tree))
     imports: list[str] = []
@@ -162,7 +169,7 @@ def _analyze_file(path: Path, rel: str, repo: str, commit: str, license_id: str,
         **record,
         "language": "python",
         "parse_status": "parsed",
-        "parser_mode": "python_ast",
+        "parser_mode": parser_mode,
         "trust_status": "OBSERVED_NOT_YET_VERIFIED_FOR_REUSE",
         "module_docstring": module_doc[:1600],
         "imports": sorted(set(imports))[:200],
@@ -269,21 +276,22 @@ class NativeEngineeringKnowledgeExtractor:
                 record = _analyze_file(
                     source_path, rel, repo, commit,
                     str(meta.get("license_id", "NOASSERTION")),
-                    parser_registry=self.parser_registry,
+                    parser_registry=getattr(self, "parser_registry", None),
                 )
                 # Require the corpus bytes to match the acquisition manifest. Never silently analyze stale content.
                 expected = str(item.get("sha256", ""))
                 if expected and record["sha256"] != expected:
                     raise ValueError("source SHA-256 does not match Git learning manifest")
                 records.append(record)
-                if self.concept_graph is not None:
+                concept_graph = getattr(self, "concept_graph", None)
+                if concept_graph is not None:
                     symbols = record.get("symbols", [])
                     concepts = [
                         str(item.get("name")) for item in symbols
                         if isinstance(item, dict) and item.get("name")
                     ] if isinstance(symbols, list) else []
                     concepts.extend([str(record.get("language", "source")), str(record.get("parser_mode", "unknown"))])
-                    self.concept_graph.ingest_item(
+                    concept_graph.ingest_item(
                         f"repo:{repo}:{commit}:{rel}",
                         json.dumps(record, ensure_ascii=False, default=str),
                         concepts=concepts,
