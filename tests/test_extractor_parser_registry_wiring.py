@@ -152,3 +152,92 @@ def test_extractor_legacy_zero_argument_constructor():
     assert extractor.root.is_dir()
     assert extractor.concept_graph is None
     assert extractor.parser_registry is not None
+
+
+
+def test_python_and_tree_sitter_delegation_preserve_graph_provenance(tmp_path, monkeypatch):
+    calls = []
+    original_parse = LanguageParserRegistry.parse
+
+    class FakeParser:
+        def parse(self, raw_source):
+            assert isinstance(raw_source, bytes)
+            return {
+                "language": "javascript",
+                "parse_status": "structural_scan_complete",
+                "parser_mode": "tree_sitter",
+                "symbols": ["Widget"],
+                "symbol_evidence": [{"name": "Widget", "kind": "class", "line": 1}],
+                "imports": [],
+                "metrics": {"declarations": 1},
+            }
+
+    def modules(language):
+        return FakeParser() if language == "javascript" else None
+
+    monkeypatch.setattr(LanguageParserRegistry, "_tree_sitter_modules", staticmethod(modules))
+
+    def observed_parse(self, language, source):
+        calls.append(language)
+        return original_parse(self, language, source)
+
+    monkeypatch.setattr(LanguageParserRegistry, "parse", observed_parse)
+
+    root = tmp_path
+    repo_dir = root / "data" / "github_code_corpus" / "owner" / "repo"
+    sources = {
+        "src/core.py": "class Engine:\\n    pass\\n",
+        "src/widget.js": "export class Widget {}",
+    }
+    manifest_files = []
+    expected = {}
+    for relative, body in sources.items():
+        path = repo_dir / Path(relative)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body, encoding="utf-8")
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        expected[relative] = digest
+        manifest_files.append({"path": relative, "sha256": digest})
+
+    registry_path = root / "data" / "pika_native_git_registry.json"
+    registry_path.parent.mkdir(parents=True, exist_ok=True)
+    registry_path.write_text(json.dumps({
+        "repositories": {"owner/repo": {
+            "commit": "commit63", "license_id": "MIT", "files": manifest_files,
+        }}
+    }), encoding="utf-8")
+
+    class Versions:
+        stale_ids = set()
+
+        def current_records(self):
+            return {key: {"status": "STALE"} for key in self.stale_ids}
+
+    versions = Versions()
+    graph = AssociativeConceptGraph(root / "data" / "graph.json", version_registry=versions)
+    extractor = NativeEngineeringKnowledgeExtractor(root, concept_graph=graph)
+    report = extractor.extract_repository("owner/repo")
+
+    assert report["success"] is True
+    assert set(calls) == {"python", "javascript"}
+    by_path = {row["path"]: row for row in report["files"]}
+    assert by_path["src/core.py"]["parser_mode"] == "python_ast"
+    assert by_path["src/widget.js"]["parser_mode"] == "tree_sitter"
+
+    for relative, row in by_path.items():
+        item_id = f"repo:owner/repo:commit63:{relative}"
+        recalled = graph.recall(row["language"], top_k=10)
+        match = next(item for item in recalled if item["item_id"] == item_id)
+        stored = json.loads(match["text"])
+        assert match["source_path"] == relative
+        assert stored["path"] == relative
+        assert stored["sha256"] == expected[relative]
+        assert stored["parser_mode"] == row["parser_mode"]
+        assert match["trust_status"] == "OBSERVED_NOT_YET_VERIFIED_FOR_REUSE"
+        assert stored["trust_status"] == "OBSERVED_NOT_YET_VERIFIED_FOR_REUSE"
+
+        versions.stale_ids.add(item_id)
+        assert all(item["item_id"] != item_id for item in graph.recall(row["language"]))
+        audit = graph.recall(row["language"], include_stale=True)
+        historical = next(item for item in audit if item["item_id"] == item_id)
+        assert historical["staleness"] == "STALE"
