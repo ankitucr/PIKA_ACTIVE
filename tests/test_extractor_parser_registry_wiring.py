@@ -225,8 +225,9 @@ def test_python_and_tree_sitter_delegation_preserve_graph_provenance(tmp_path, m
     assert by_path["src/widget.js"]["parser_mode"] == "tree_sitter"
 
     for relative, row in by_path.items():
+        language = "python" if relative.endswith(".py") else "javascript"
         item_id = f"repo:owner/repo:commit63:{relative}"
-        recalled = graph.recall(row["language"], top_k=10)
+        recalled = graph.recall(language, top_k=10)
         match = next(item for item in recalled if item["item_id"] == item_id)
         stored = json.loads(match["text"])
         assert match["source_path"] == relative
@@ -237,7 +238,7 @@ def test_python_and_tree_sitter_delegation_preserve_graph_provenance(tmp_path, m
         assert stored["trust_status"] == "OBSERVED_NOT_YET_VERIFIED_FOR_REUSE"
 
         versions.stale_ids.add(item_id)
-        assert all(item["item_id"] != item_id for item in graph.recall(row["language"]))
-        audit = graph.recall(row["language"], include_stale=True)
+        assert all(item["item_id"] != item_id for item in graph.recall(language))
+        audit = graph.recall(language, include_stale=True)
         historical = next(item for item in audit if item["item_id"] == item_id)
         assert historical["staleness"] == "STALE"
