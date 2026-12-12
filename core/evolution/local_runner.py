@@ -164,16 +164,26 @@ def run_candidate(source_dir: Any, argv: Any, *, timeout: int = 120, python: Any
 
         started = time.perf_counter()
         timed_out = False
+        popen_options: dict[str, Any] = {}
+        if os.name == "nt":
+            # POSIX preexec_fn/start_new_session are unsupported on Windows.
+            popen_options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+        else:
+            popen_options["start_new_session"] = True
+            popen_options["preexec_fn"] = _limits(timeout + 5, mem_mb)
         proc = subprocess.Popen(
             [str(py)] + list(argv[1:]), cwd=str(work), env=env,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
-            start_new_session=True, preexec_fn=_limits(timeout + 5, mem_mb))
+            **popen_options)
         try:
             out, _ = proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
             timed_out = True
             try:
-                os.killpg(proc.pid, signal.SIGKILL)
+                if os.name == "nt":
+                    proc.kill()
+                else:
+                    os.killpg(proc.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
             out, _ = proc.communicate()
@@ -212,9 +222,9 @@ def run_candidate(source_dir: Any, argv: Any, *, timeout: int = 120, python: Any
             "output_sha256": hashlib.sha256(out.encode("utf-8", "replace")).hexdigest(),
             "output_tail": _safe_output_tail(out),
             "limits": {
-                "cpu_s": timeout + 5,
-                "mem_mb": None if _is_android_runtime() else mem_mb,
-                "memory_limit_enforced": not _is_android_runtime(),
+                "cpu_s": timeout + 5 if os.name == "posix" else None,
+                "mem_mb": mem_mb if os.name == "posix" and not _is_android_runtime() else None,
+                "memory_limit_enforced": os.name == "posix" and not _is_android_runtime(),
                 "wall_s": timeout,
                 "network": "python_socket_tripwire_only_not_os_isolation",
             },
