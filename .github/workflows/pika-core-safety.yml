@@ -231,9 +231,6 @@ jobs:
       - name: Compile first-party Python
         run: python -m compileall -q core tests
 
-      - name: Prepare best-effort local diagnostic venv for native synthesis tests
-        run: python -m core.evolution.local_runner setup
-
       - name: Run native synthesis RED/PATCH/GREEN/Fitness/STAGE regressions
         env:
           PIKA_LOCAL_FREE_EXPERIMENTATION: "1"
