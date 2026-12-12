@@ -165,8 +165,9 @@ class VerifiedPatchPipeline:
             target_path = baseline / target
             if target_path.is_symlink() or not target_path.is_file():
                 raise VerifiedPatchPipelineError("target is missing from baseline snapshot")
-            source = target_path.read_text(encoding="utf-8")
-            source_sha = _sha(source.encode("utf-8"))
+            source_bytes = target_path.read_bytes()
+            source = source_bytes.decode("utf-8")
+            source_sha = _sha(source_bytes)
             finding = hypothesis.get("finding")
             if isinstance(finding, dict):
                 expected = finding.get("source_sha256")
@@ -209,8 +210,10 @@ class VerifiedPatchPipeline:
             test_path = f"tests/phase60_reproduction/test_repro_{test_id}.py"
             destination = baseline / test_path
             destination.parent.mkdir(parents=True, exist_ok=True)
-            destination.write_text(test_source, encoding="utf-8")
-            test_sha = _sha(test_source.encode("utf-8"))
+            # Preserve the provider bytes exactly; TextIO newline translation is platform-dependent.
+            with destination.open("x", encoding="utf-8", newline="") as stream:
+                stream.write(test_source)
+            test_sha = _sha(destination.read_bytes())
             result = {
                 "success": True,
                 "test_id": test_id,
@@ -308,8 +311,9 @@ class VerifiedPatchPipeline:
                 raise VerifiedPatchPipelineError("PATCH is blocked until the matching RED proof succeeds")
             baseline = self._inside(test["baseline_root"], self.workspace_root)
             target = _safe_target(test["target"])
-            baseline_source = (baseline / target).read_text(encoding="utf-8")
-            base_sha = _sha(baseline_source.encode("utf-8"))
+            baseline_bytes = (baseline / target).read_bytes()
+            baseline_source = baseline_bytes.decode("utf-8")
+            base_sha = _sha(baseline_bytes)
             if base_sha != test.get("baseline_sha256") or red.get("baseline_sha256") != base_sha:
                 raise VerifiedPatchPipelineError("RED proof and patch baseline hashes do not match")
             request = {
@@ -409,8 +413,8 @@ class VerifiedPatchPipeline:
                 raise VerifiedPatchPipelineError("GREEN is blocked until PATCH follows a successful RED")
             baseline = self._inside(candidate.get("baseline_root"), self.workspace_root)
             target = _safe_target(candidate.get("target"))
-            baseline_source = (baseline / target).read_text(encoding="utf-8")
-            if _sha(baseline_source.encode("utf-8")) != candidate.get("baseline_sha256"):
+            baseline_bytes = (baseline / target).read_bytes()
+            if _sha(baseline_bytes) != candidate.get("baseline_sha256"):
                 raise VerifiedPatchPipelineError("baseline changed before GREEN verification")
             if hashlib.sha256(candidate["candidate_source"].encode("utf-8")).hexdigest() != candidate.get("candidate_sha256"):
                 raise VerifiedPatchPipelineError("candidate source hash mismatch")
@@ -609,8 +613,8 @@ class VerifiedPatchPipeline:
                 raise VerifiedPatchPipelineError("STAGE is blocked unless RED, PATCH and GREEN all passed")
             baseline = self._inside(candidate.get("baseline_root"), self.workspace_root)
             target = _safe_target(candidate.get("target"))
-            current = (baseline / target).read_text(encoding="utf-8")
-            if _sha(current.encode("utf-8")) != candidate.get("baseline_sha256"):
+            current_bytes = (baseline / target).read_bytes()
+            if _sha(current_bytes) != candidate.get("baseline_sha256"):
                 raise VerifiedPatchPipelineError("baseline hash changed before staging")
             test_hashes = {}
             for path in candidate.get("test_paths", []):
