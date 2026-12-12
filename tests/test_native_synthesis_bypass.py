@@ -198,6 +198,7 @@ def test_three_seeded_bug_classes_complete_native_red_patch_green_fitness_stage(
 
     assert result["success"] is True, (
         f"status={result.get('status')}, "
+        f"red_outcome={result.get('red', {}).get('outcome')}, "
         f"green_error={result.get('green', {}).get('error')}, "
         f"green_reason={result.get('green', {}).get('green_reason')}, "
         f"fitness_errors={result.get('green', {}).get('fitness_gate', {}).get('errors')}, "
@@ -267,6 +268,7 @@ def test_native_verified_pipeline_preserves_lf_and_crlf_baseline_bytes(tmp_path,
     assert result["success"] is True, (
         f"status={result.get('status')}, "
         f"red_reason={result.get('red', {}).get('reason')}, "
+        f"red_outcome={result.get('red', {}).get('outcome')}, "
         f"patch_error={result.get('patch', {}).get('error')}, "
         f"green_error={result.get('green', {}).get('error')}"
     )
