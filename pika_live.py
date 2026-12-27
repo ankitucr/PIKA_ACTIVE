@@ -119,6 +119,7 @@ PIKA LIVE COMMANDS
   /attestor-verify               Verify the configured global attestor deployment
   /self-analyze                  Analyze PIKA source and build improvement queue
   /learn <owner/repo>            Learn source structure from a GitHub repository
+  /platform <topic> [--try N]    Learn from Hugging Face + GitLab; --try runs N files in Docker
   /research <url-or-file>         Ingest public RFC, paper or technical document
   /research-claims [limit]        List persisted, unverified research claims
   /research-experiment <claim_id> Create a bounded experiment plan for a claim
@@ -349,6 +350,24 @@ async def _handle_command(runtime: PIKALiveRuntime, line: str) -> bool:
             from core.native_cognition import NativeCognitionEngine
             result = await asyncio.to_thread(NativeCognitionEngine(runtime.root).learn_repositories, parts[1:])
             _dump(result, limit=12000)
+    elif command == "/platform":
+        words, try_run = parts[1:], 0
+        if "--try" in words:
+            index = words.index("--try")
+            value = words[index + 1] if index + 1 < len(words) else ""
+            try_run = int(value) if value.isdigit() else 0
+            words = words[:index] + words[index + 2:]
+        if not words:
+            print("Usage: /platform <topic> [--try N]")
+        else:
+            from core.platform_learning import PlatformLearner
+            result = await asyncio.to_thread(
+                PlatformLearner(runtime.root).run_cycle, " ".join(words), try_run=try_run,
+            )
+            knowledge = getattr(getattr(runtime, "brain", None), "github_knowledge", None)
+            if knowledge is not None:
+                knowledge._load_index()
+            _dump(result, limit=16000)
     elif command == "/research":
         if len(parts) < 2:
             print("Usage: /research <url-or-local-file> [--type auto|rfc|paper|technical]")
