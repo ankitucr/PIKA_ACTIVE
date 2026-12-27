@@ -50,6 +50,39 @@ def test_urls_outside_platforms_are_blocked(url):
         pl._check_url(url)
 
 
+def test_any_git_repo_url_becomes_searchable_facts(tmp_path: Path, monkeypatch):
+    import subprocess
+    from core import git_learning_loop as git
+
+    source = tmp_path / "upstream"
+    source.mkdir()
+    (source / "planner.py").write_text(
+        "def plan_retry():\n    try:\n        return 1\n    except ValueError:\n        return 0\n"
+    )
+    for args in (["init", "-q"], ["add", "."],
+                 ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "f"]):
+        subprocess.run(["git", "-C", str(source), *args], check=True)
+    commit = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"]).decode().strip()
+    monkeypatch.setattr(git, "_prepare_repository", lambda url, owner, name: (source, commit))
+
+    learner = pl.PlatformLearner(tmp_path / "pika", fetch=fake_fetch)
+    report = learner.run_cycle(urls=("https://bitbucket.org/bob/tool.git",))
+
+    assert report["success"], report["errors"]
+    assert report["native_facts"] > 0
+    assert (tmp_path / "pika/data/github_code_corpus/bitbucket.org__bob/tool/planner.py").is_file()
+    assert (tmp_path / "pika/data/pika_native_engineering_knowledge.json").is_file()
+
+
+@pytest.mark.parametrize("url", [
+    "file:///etc/x/y", "http://github.com/a/b", "https://127.0.0.1/a/b",
+    "https://localhost/a/b", "https://user:pw@github.com/a/b", "https://github.com/a/..",
+])
+def test_unsafe_git_urls_are_rejected(url):
+    with pytest.raises(ValueError):
+        pl.parse_git_url(url)
+
+
 def test_nothing_runs_without_docker(tmp_path: Path):
     class NoDocker:
         def inspect(self):

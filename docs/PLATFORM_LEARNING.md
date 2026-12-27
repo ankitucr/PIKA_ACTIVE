@@ -1,4 +1,4 @@
-# Platform learning (Hugging Face, GitLab) — PC par chalane ke steps
+# Platform learning (GitHub, Codeberg, GitLab, Hugging Face, koi bhi Git URL) — PC par chalane ke steps
 
 ## Ek baar ka setup (PowerShell, project folder me)
 
@@ -18,7 +18,18 @@ Linux/macOS par activate command: `source .venv/bin/activate`
 python -m core.platform_learning --query "agent memory" --limit 2
 ```
 
-Live session me: `/platform agent memory`
+Kisi bhi public repo se (Bitbucket, SourceForge ya khud ka Git server bhi). PC par
+Git install hona chahiye:
+
+```powershell
+python -m core.platform_learning --url https://bitbucket.org/owner/repo
+```
+
+Live session me: `/platform agent memory` ya `/platform https://codeberg.org/owner/repo`
+
+Koi model ya AI API use nahi hoti. Pika ka apna extractor code se facts banata hai
+(`data/pika_native_engineering_knowledge.json`). Ye observations hain, verified
+knowledge nahi.
 
 ## Sandbox me chalana (Docker Desktop chahiye)
 

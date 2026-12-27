@@ -119,7 +119,7 @@ PIKA LIVE COMMANDS
   /attestor-verify               Verify the configured global attestor deployment
   /self-analyze                  Analyze PIKA source and build improvement queue
   /learn <owner/repo>            Learn source structure from a GitHub repository
-  /platform <topic> [--try N]    Learn from Hugging Face + GitLab; --try runs N files in Docker
+  /platform <topic|url> [--try N] Learn from all platforms or one repo URL; --try uses Docker
   /research <url-or-file>         Ingest public RFC, paper or technical document
   /research-claims [limit]        List persisted, unverified research claims
   /research-experiment <claim_id> Create a bounded experiment plan for a claim
@@ -358,11 +358,13 @@ async def _handle_command(runtime: PIKALiveRuntime, line: str) -> bool:
             try_run = int(value) if value.isdigit() else 0
             words = words[:index] + words[index + 2:]
         if not words:
-            print("Usage: /platform <topic> [--try N]")
+            print("Usage: /platform <topic or https repo URL> [--try N]")
         else:
             from core.platform_learning import PlatformLearner
+            urls = tuple(word for word in words if word.startswith("https://"))
+            topic = " ".join(word for word in words if word not in urls)
             result = await asyncio.to_thread(
-                PlatformLearner(runtime.root).run_cycle, " ".join(words), try_run=try_run,
+                PlatformLearner(runtime.root).run_cycle, topic, urls=urls, try_run=try_run,
             )
             knowledge = getattr(getattr(runtime, "brain", None), "github_knowledge", None)
             if knowledge is not None:
