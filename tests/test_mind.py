@@ -47,9 +47,9 @@ def test_approved_skill_becomes_a_building_block(tmp_path):
 
 def test_unsolved_goal_is_kept_and_retried_after_learning(tmp_path):
     brain = mind(tmp_path)
-    examples = [[1, 10], [2, 20], [7, 70]]
-    assert brain.solve("times_ten", "", examples)["decision"] == "UNSOLVED_WILL_RETRY"
-    assert brain.status()["unsolved_goals"] == ["times_ten"]
+    examples = [[1, 41], [2, 977], [7, 3]]
+    assert brain.solve("random_map", "", examples)["decision"] == "UNSOLVED_WILL_RETRY"
+    assert brain.status()["unsolved_goals"] == ["random_map"]
     assert brain.grow(learn=False)[0]["decision"] == "UNSOLVED_WILL_RETRY"
 
 
@@ -63,7 +63,22 @@ def test_harvest_skips_unsafe_code_and_never_runs_it_on_host(tmp_path):
     )
     found = harvest(tmp_path / "data/github_code_corpus", set())
     assert [f["name"] for f in found] == ["ten_times"] and not found[0]["trusted"]
-    assert synthesize([[1, 10], [2, 20], [7, 70]], found, sandbox=NoDocker()) is None
+    steps = synthesize([[1, 10], [2, 20], [7, 70]], found, sandbox=NoDocker())
+    assert steps and all(s["trusted"] for s in steps)
+
+
+@pytest.mark.parametrize("examples,unseen,expected", [
+    ([[[2, 3], 6], [[4, 5], 20], [[7, 6], 42]], [9, 9], 81),
+    ([[[1, 2, 3], [10, 20, 30]], [[4], [40]], [[5, 0], [50, 0]]], [7, 8], [70, 80]),
+    ([[[1, 9, 12], [9, 12]], [[30, 2], [30]], [[5, 6, 7], [6, 7]]], [100, 1], [100]),
+    ([[4, 2], [7, 14], [10, 5], [3, 6], [8, 4], [5, 10]], 12, 6),
+])
+def test_two_inputs_map_filter_and_if(tmp_path, examples, unseen, expected):
+    brain = mind(tmp_path)
+    result = brain.solve("tool", "", examples)
+    assert result["decision"] == "WAITING_FOR_APPROVAL", result
+    brain.approve(result["proposal_id"], confirm=yes)
+    assert brain.use("tool", unseen)["output"] == expected
 
 
 def test_needs_three_examples(tmp_path):

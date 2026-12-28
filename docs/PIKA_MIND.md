@@ -5,6 +5,9 @@
 Koi model ya AI API nahi. Naya tool aapke examples se banta hai: Pika apne
 innate operations, approved skills aur seekhe hue repos ke chhote pure
 functions ko jodkar (3 step tak) wo chain dhoondhti hai jo examples pass kare.
+Blocks me do-input operations (`[a, b]`), `map`, `filter`, `count`, examples se
+nikle constants aur ek `if/else` bhi hain. `if/else` ke liye dono taraf kam se
+kam 2 examples chahiye, isliye 6 ya zyada examples do.
 Aakhri example chhupa kar rakha jata hai, sirf jaanch ke liye.
 
 ## Use

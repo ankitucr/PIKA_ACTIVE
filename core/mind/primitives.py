@@ -40,14 +40,14 @@ def innate() -> list[dict]:
 
 
 def is_self_contained(node: ast.FunctionDef) -> bool:
-    """True for a small function that needs nothing but safe builtins.
+    """True for a small one- or two-argument function that needs nothing but safe builtins.
 
     This is a relevance filter, not a security boundary: harvested code is
     still only ever executed inside the Docker sandbox.
     """
     args = node.args
     if (node.decorator_list or args.vararg or args.kwarg or args.kwonlyargs
-            or len(args.posonlyargs + args.args) - len(args.defaults) != 1):
+            or len(args.posonlyargs + args.args) - len(args.defaults) not in (1, 2)):
         return False
     if any(not isinstance(d, ast.Constant) for d in args.defaults):
         return False
@@ -94,6 +94,7 @@ def harvest(corpus: Path, words: set[str], limit: int = 60) -> list[dict]:
             score = sum(word in text for word in words)
             found[digest] = (-score, digest, {
                 "name": node.name, "source": source, "trusted": False,
+                "arity": len(node.args.posonlyargs + node.args.args) - len(node.args.defaults),
                 "origin": path.relative_to(corpus).as_posix(),
             })
     return [item for _, _, item in sorted(found.values(), key=lambda v: v[:2])[:limit]]
