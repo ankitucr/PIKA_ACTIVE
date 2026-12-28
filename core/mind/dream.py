@@ -105,14 +105,15 @@ def random_input(rng: random.Random) -> Any:
     ])
 
 
-def dream(rng: random.Random, blocks: list[tuple[str, Any]], length: int) -> tuple[list, list] | None:
+def dream(rng: random.Random, blocks: list[tuple[str, Any]], length: int,
+          weights: list[float] | None = None) -> tuple[list, list] | None:
     """One imagined task: a random program and the examples it produces."""
     make = random_input(rng)
     values = [make() for _ in range(4)]
     current, names = values, []
     for _ in range(length):
         for _attempt in range(30):
-            name, fn = rng.choice(blocks)
+            name, fn = rng.choices(blocks, weights)[0] if weights else rng.choice(blocks)
             try:
                 out = [fn(copy.deepcopy(v)) for v in current]
                 if _key(out) == _key(current) or len({_key(v) for v in out}) < 2:
@@ -149,16 +150,26 @@ class Guide:
             return cls(data["names"].tolist(), [data[f"w{i}"] for i in range(4)])
 
 
-def train(samples: int = 60_000, *, epochs: int = 30, seed: int = 0) -> Guide:
+def train(samples: int = 60_000, *, epochs: int = 30, seed: int = 0,
+          experience: list[tuple[list, set[str]]] | None = None,
+          focus: dict[str, float] | None = None) -> Guide:
     rng = random.Random(seed)
     blocks = _loaded(expand(innate(), [[[2, ",", " "], "."]] * 3))
+    weights_of = [focus.get(family(n), 1.0) for n, _ in blocks] if focus else None
     xs, labels = [], []
+    # Real solved tasks are replayed so a few of them are not drowned by dreams.
+    for examples, used in experience or []:
+        known = {family(n) for n, _ in blocks}
+        for _ in range(max(1, samples // 1000)):
+            xs.append(features(examples))
+            labels.append(used & known)
+    replayed = len(xs)
     for _ in range(samples * 3):
-        task = dream(rng, blocks, rng.choice((1, 2, 2, 3, 3, 4)))
+        task = dream(rng, blocks, rng.choice((1, 2, 2, 3, 3, 4)), weights_of)
         if task:
             xs.append(features(task[0]))
             labels.append({family(n) for n in task[1]})
-        if len(xs) >= samples:
+        if len(xs) - replayed >= samples:
             break
     names = sorted({family(n) for n, _ in blocks})
     index = {n: i for i, n in enumerate(names)}

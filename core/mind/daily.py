@@ -14,25 +14,31 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .brain import Mind, reliability
+from .library import learn_library
 from .dream import Guide, _loaded, dream, guided_search, train
+from .growth import experience, weak_spots
 from .operators import expand
 from .primitives import innate
 
-SELECT_SEED, REPORT_SEED = 1111, 2222
+SELECT_SEED, REPORT_SEED, PRACTICE_SEED = 1111, 2222, 3333
 DEFAULT_TOPICS = ["program synthesis", "agent memory", "task planner python",
                   "text processing utilities", "decision engine"]
 
 
-def benchmark_tasks(seed: int, count: int) -> list[list]:
-    """The same seed always gives the same tasks, so days are comparable."""
+def known_tasks(seed: int, count: int) -> list[tuple[list, list[str]]]:
+    """The same seed always gives the same tasks, with the program that made them."""
     rng = random.Random(seed)
     blocks = _loaded(expand(innate(), [[[2, ",", " "], "."]] * 3))
-    tasks: list[list] = []
+    tasks: list[tuple[list, list[str]]] = []
     while len(tasks) < count:
         task = dream(rng, blocks, rng.choice((3, 4)))
         if task:
-            tasks.append(task[0])
+            tasks.append(task)
     return tasks
+
+
+def benchmark_tasks(seed: int, count: int) -> list[list]:
+    return [examples for examples, _ in known_tasks(seed, count)]
 
 
 def score(guide: Guide | None, tasks: list[list], budget: float) -> int:
@@ -72,7 +78,16 @@ def run_daily(root: str | Path, *, learner: Callable[[str], Any] | None = None,
     model = data / "pika_guide.npz"
     selection = benchmark_tasks(SELECT_SEED, tasks)
     current = Guide.load(model)
-    candidate = train(samples, epochs=epochs, seed=day)
+    mind = Mind(root)
+    skills = mind.load()["skills"]
+    focus = weak_spots(current, known_tasks(PRACTICE_SEED + day, tasks), budget=budget) if current else {}
+    report["weak_blocks"] = sorted(focus, key=focus.get, reverse=True)[:8]
+    # Off by default: in testing, focusing dreams on weak blocks lowered the score.
+    if os.getenv("PIKA_CURIOSITY") != "1":
+        focus = None
+    report["experience_tasks"] = len(experience(skills))
+    candidate = train(samples, epochs=epochs, seed=day,
+                      experience=experience(skills), focus=focus)
     old_score = score(current, selection, budget)
     new_score = score(candidate, selection, budget)
     report["new_network_accepted"] = current is None or new_score >= old_score
@@ -88,10 +103,10 @@ def run_daily(root: str | Path, *, learner: Callable[[str], Any] | None = None,
         report["score"] - previous["score"] if previous and previous.get("of") == tasks else None
     )
 
-    mind = Mind(root)
     report["retried"] = [r["decision"] for r in mind.grow(learn=False)]
     state = mind.load()
     report["skills"] = {n: round(reliability(s), 3) for n, s in state["skills"].items()}
+    report["library_blocks"] = len(learn_library(state["skills"]))
     report["waiting_for_approval"] = {i: p["name"] for i, p in state["proposals"].items()}
     report["unsolved_goals"] = list(state["goals"])
 

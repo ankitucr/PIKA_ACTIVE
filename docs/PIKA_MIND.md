@@ -68,6 +68,18 @@ schtasks /Delete /TN PikaDaily   # band karna ho to
 
 Us waqt PC on aur aap logged in hone chahiye.
 
+## Library, Planner, anubhav, jigyasa
+
+| Hissa | Kaam | Cloud me naapa |
+|---|---|---|
+| Planner | dict/list jawab ke har field ko alag solve karke jodta hai | 20 two-field tasks: 0 -> 20 |
+| Library | approved skills me do baar aaye step-jode naya block bante hain | 12 milte-julte tasks: 5 -> 12 |
+| Anubhav | approved skills network ki training me dobara aati hain | asar naapa nahi |
+| Jigyasa | fail hone wale blocks par zyada sapne | 50 tasks: 32 -> 28, isliye band (`PIKA_CURIOSITY=1` se on) |
+
+Planner aur Library ke test tasks unki taakat dikhane ke liye banaye gaye the;
+asli kaam par fayda kam ho sakta hai.
+
 ## Niyam
 
 - Internet se aaya code sirf Docker sandbox me chalta hai. Docker na ho to Pika

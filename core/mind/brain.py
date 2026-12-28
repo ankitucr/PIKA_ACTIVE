@@ -16,7 +16,9 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .dream import Guide, guided_search
+from .library import learn_library
 from .operators import expand
+from .planner import plan
 from .primitives import harvest, innate
 from .synthesizer import build_tool, check_examples, run_tool, synthesize
 
@@ -71,7 +73,7 @@ class Mind:
             if reliability(s) >= 0.4
         ]
         words = set(re.findall(r"[a-z]{3,}", description.lower()))
-        return skills + innate() + harvest(self.corpus, words)
+        return skills + learn_library(state["skills"]) + innate() + harvest(self.corpus, words)
 
     # decide and create -------------------------------------------------
     def solve(self, name: str, description: str, examples: list, *, learn: bool = False) -> dict:
@@ -98,6 +100,10 @@ class Mind:
 
         if steps is None:
             steps = self._intuition(state, f"{name} {description}", examples)
+        if steps is None:
+            steps = plan(examples, lambda sub: synthesize(
+                sub, self._primitives(state, f"{name} {description}"),
+                sandbox=self.sandbox, budget=10.0))
 
         goal = {"name": name, "description": description, "examples": examples, "updated_at": _now()}
         if steps is None:
@@ -111,6 +117,7 @@ class Mind:
         state["proposals"][proposal_id] = {
             **goal, "source": source, "sha256": _sha(source),
             "trusted": all(s["trusted"] for s in steps),
+            "parts": [{k: s[k] for k in ("name", "source", "origin", "trusted")} for s in steps],
             "steps": [f"{s['name']} ({s['origin']})" for s in steps],
         }
         state["goals"].pop(name, None)
