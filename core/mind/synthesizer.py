@@ -2,8 +2,8 @@
 
 Chains of known functions are enumerated shortest first. Chains that behave
 identically on the examples are pruned. If no single chain works, an if/else of
-two chains is tried, each branch backed by at least two examples. The last
-example is held out from the search and must also pass.
+two chains is tried, each branch backed by at least two training examples. A
+solution must pass every example.
 """
 from __future__ import annotations
 

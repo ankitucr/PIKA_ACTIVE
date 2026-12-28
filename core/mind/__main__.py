@@ -41,10 +41,17 @@ def run(argv: list[str], *, confirm=_ask, root=ROOT) -> dict | list:
     feedback.add_argument("verdict", choices=("sahi", "galat"))
     grow = sub.add_parser("grow", help="Retry unsolved goals.")
     grow.add_argument("--every-hours", type=float, default=0)
+    dream = sub.add_parser("dream", help="Train PIKA's own neural intuition (CPU).")
+    dream.add_argument("--samples", type=int, default=60_000)
     sub.add_parser("status")
     args = parser.parse_args(argv)
     mind = Mind(root, learner=_learn)
 
+    if args.command == "dream":
+        from .dream import train
+        guide = train(max(1000, args.samples))
+        guide.save(mind.root / "data" / "pika_guide.npz")
+        return {"success": True, "blocks_known": len(guide.names), "samples": args.samples}
     if args.command == "solve":
         text = args.examples
         if not text.lstrip().startswith("["):

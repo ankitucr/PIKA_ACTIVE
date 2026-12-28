@@ -8,7 +8,21 @@ functions ko jodkar (3 step tak) wo chain dhoondhti hai jo examples pass kare.
 Blocks me do-input operations (`[a, b]`), `map`, `filter`, `count`, examples se
 nikle constants aur ek `if/else` bhi hain. `if/else` ke liye dono taraf kam se
 kam 2 examples chahiye, isliye 6 ya zyada examples do.
-Aakhri example chhupa kar rakha jata hai, sirf jaanch ke liye.
+Har example pass hona zaroori hai.
+
+## Apna neural network (dream)
+
+```powershell
+python -m core.mind dream
+```
+
+Pika khud random programs banati hai, unhe chalati hai, aur apna chhota neural
+network (numpy, CPU) train karti hai jo examples dekh kar andaza lagata hai ki
+kaunse blocks lagenge. Saadi search fail ho to ye 4 step tak gehri search ko
+disha deta hai. Koi bahari model, dataset ya API nahi.
+
+Cloud test (60 naye 4-step tasks, har task 4s): bina network 28, network ke saath
+32 solve. 3-step par 47 vs 49. Fayda asli hai par abhi chhota hai.
 
 ## Use
 

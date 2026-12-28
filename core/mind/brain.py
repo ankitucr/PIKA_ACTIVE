@@ -15,6 +15,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+from .dream import Guide, guided_search
+from .operators import expand
 from .primitives import harvest, innate
 from .synthesizer import build_tool, check_examples, run_tool, synthesize
 
@@ -94,6 +96,9 @@ class Mind:
             steps = synthesize(examples, self._primitives(state, f"{name} {description}"),
                                sandbox=self.sandbox)
 
+        if steps is None:
+            steps = self._intuition(state, f"{name} {description}", examples)
+
         goal = {"name": name, "description": description, "examples": examples, "updated_at": _now()}
         if steps is None:
             state["goals"][name] = goal
@@ -113,6 +118,18 @@ class Mind:
         self._save(state)
         return {"decision": "WAITING_FOR_APPROVAL", "proposal_id": proposal_id,
                 "steps": state["proposals"][proposal_id]["steps"]}
+
+    def _intuition(self, state: dict, text: str, examples: list) -> list | None:
+        """Search deeper (4 steps), most probable programs first, if PIKA has dreamed."""
+        guide = Guide.load(self.root / "data" / "pika_guide.npz")
+        if guide is None:
+            return None
+        blocks = expand(self._primitives(state, text), examples)
+        names = guided_search(examples, blocks, guide)
+        if names is None:
+            return None
+        by_name = {b["name"]: b for b in reversed(blocks) if b["trusted"]}
+        return [by_name[n] for n in names]
 
     def _matches(self, skill: dict, given: Any, want: Any) -> bool:
         ok, got = run_tool(skill["source"], given, trusted=skill["trusted"], sandbox=self.sandbox)

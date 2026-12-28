@@ -81,6 +81,25 @@ def test_two_inputs_map_filter_and_if(tmp_path, examples, unseen, expected):
     assert brain.use("tool", unseen)["output"] == expected
 
 
+def test_every_block_compiles():
+    from core.mind.operators import expand
+    from core.mind.primitives import innate
+
+    for item in expand(innate(), [[["a", 2], "a"]] * 3):
+        compile(item["source"], item["name"], "exec")
+
+
+def test_own_network_trains_saves_and_guides(tmp_path):
+    from core.mind.dream import Guide, train
+
+    guide = train(1500, epochs=3)
+    guide.save(tmp_path / "data/pika_guide.npz")
+    loaded = Guide.load(tmp_path / "data/pika_guide.npz")
+    assert loaded.probabilities(SNAKE) == pytest.approx(guide.probabilities(SNAKE))
+    result = mind(tmp_path).solve("snake_case", "", SNAKE)
+    assert result["decision"] == "WAITING_FOR_APPROVAL"
+
+
 def test_needs_three_examples(tmp_path):
     with pytest.raises(ValueError):
         mind(tmp_path).solve("x_tool", "", [[1, 1]])

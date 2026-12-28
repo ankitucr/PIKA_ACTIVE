@@ -87,7 +87,7 @@ def parameterized(examples: list) -> list[dict]:
         blocks += [
             block(f"plus_{rate}_percent", f"return round(x * {100 + rate} / 100, 2)"),
             block(f"minus_{rate}_percent", f"return round(x * {100 - rate} / 100, 2)"),
-            block(f"{rate}_percent", f"return round(x * {rate} / 100, 2)"),
+            block(f"take_{rate}_percent", f"return round(x * {rate} / 100, 2)"),
         ]
     for index, text in enumerate(texts):
         value = json.dumps(text)
