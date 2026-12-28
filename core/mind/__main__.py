@@ -44,6 +44,7 @@ def run(argv: list[str], *, confirm=_ask, root=ROOT) -> dict | list:
     dream = sub.add_parser("dream", help="Train PIKA's own neural intuition (CPU).")
     dream.add_argument("--samples", type=int, default=60_000)
     sub.add_parser("status")
+    sub.add_parser("daily", help="Learn, train, verify improvement and report.")
     args = parser.parse_args(argv)
     mind = Mind(root, learner=_learn)
 
@@ -52,6 +53,9 @@ def run(argv: list[str], *, confirm=_ask, root=ROOT) -> dict | list:
         guide = train(max(1000, args.samples))
         guide.save(mind.root / "data" / "pika_guide.npz")
         return {"success": True, "blocks_known": len(guide.names), "samples": args.samples}
+    if args.command == "daily":
+        from .daily import run_daily
+        return run_daily(mind.root, learner=_learn)
     if args.command == "solve":
         text = args.examples
         if not text.lstrip().startswith("["):

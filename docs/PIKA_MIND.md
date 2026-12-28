@@ -45,6 +45,29 @@ python -m core.mind apply <candidate_id>        # /evolve ka verified patch laga
 
 Live session me yahi `/mind ...`. Linux/macOS par input `'"New Tool"'` likhein.
 
+## Roz ka kaam (daily)
+
+```powershell
+python -m core.mind daily
+```
+
+Ek topic seekhti hai, naya network train karti hai, purane se compare karke behtar
+ya barabar ho tabhi rakhti hai, atke lakshya dobara try karti hai aur report
+`data/pika_daily.jsonl` me likhti hai. `score` alag fixed tasks par naapa jata
+hai. 1-2 ka farak shor ho sakta hai, kyunki search time-limit par chalti hai.
+
+Apne topics `data/pika_topics.txt` me likho, ek line me ek.
+
+Windows par roz 9 baje (project folder me, PowerShell):
+
+```powershell
+schtasks /Create /SC DAILY /ST 09:00 /TN PikaDaily /TR "\"$PWD\scripts\pika_daily.cmd\""
+schtasks /Run /TN PikaDaily      # abhi test karo
+schtasks /Delete /TN PikaDaily   # band karna ho to
+```
+
+Us waqt PC on aur aap logged in hone chahiye.
+
 ## Niyam
 
 - Internet se aaya code sirf Docker sandbox me chalta hai. Docker na ho to Pika
