@@ -1,0 +1,42 @@
+# PIKA Mind — model-free brain loop
+
+`lakshya -> yaad karo -> faisla -> code banao (search se) -> aapka approval -> chalao -> natije se seekho`
+
+Koi model ya AI API nahi. Naya tool aapke examples se banta hai: Pika apne
+innate operations, approved skills aur seekhe hue repos ke chhote pure
+functions ko jodkar (3 step tak) wo chain dhoondhti hai jo examples pass kare.
+Aakhri example chhupa kar rakha jata hai, sirf jaanch ke liye.
+
+## Use
+
+`snake.json`:
+
+```json
+[["Hello World", "hello_world"], ["A B C", "a_b_c"], ["Pika Brain", "pika_brain"]]
+```
+
+```powershell
+python -m core.mind solve snake_case snake.json --description "snake case banao"
+python -m core.mind approve <proposal_id>      # code dikhega, id type karni hogi
+python -m core.mind use snake_case '\"New Tool\"'   # Windows PowerShell quoting
+python -m core.mind feedback snake_case sahi    # ya galat
+python -m core.mind status
+python -m core.mind solve naam examples.json --learn   # atke to platforms se seekho
+python -m core.mind grow --every-hours 6        # unsolved lakshya dobara try karo
+python -m core.mind apply <candidate_id>        # /evolve ka verified patch lagao
+```
+
+Live session me yahi `/mind ...`. Linux/macOS par input `'"New Tool"'` likhein.
+
+## Niyam
+
+- Internet se aaya code sirf Docker sandbox me chalta hai. Docker na ho to Pika
+  sirf apne innate operations use karti hai.
+- Har naya tool aur har source patch aapki typed approval maangta hai.
+- `apply` backup leta hai, tests chalata hai, naya failure aaye to rollback.
+  Gates, sandbox, tests aur dotfiles ko ye badal nahi sakta.
+
+## Seema
+
+Ye insaani dimag nahi hai. Loops, naye algorithm ya lambi programs search se
+nahi banenge. Examples pass hona har input par sahi hone ki guarantee nahi hai.

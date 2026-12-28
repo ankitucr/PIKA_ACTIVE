@@ -118,6 +118,7 @@ PIKA LIVE COMMANDS
   /dashboard                     Show persisted verified evolution and fitness history
   /attestor-verify               Verify the configured global attestor deployment
   /self-analyze                  Analyze PIKA source and build improvement queue
+  /mind <command>                PIKA brain: solve, approve, use, feedback, grow, status, apply
   /learn <owner/repo>            Learn source structure from a GitHub repository
   /platform <topic|url> [--try N] Learn from all platforms or one repo URL; --try uses Docker
   /research <url-or-file>         Ingest public RFC, paper or technical document
@@ -350,6 +351,12 @@ async def _handle_command(runtime: PIKALiveRuntime, line: str) -> bool:
             from core.native_cognition import NativeCognitionEngine
             result = await asyncio.to_thread(NativeCognitionEngine(runtime.root).learn_repositories, parts[1:])
             _dump(result, limit=12000)
+    elif command == "/mind":
+        from core.mind.__main__ import run as run_mind
+        try:
+            _dump(run_mind(shlex.split(line)[1:], root=runtime.root), limit=16000)
+        except (SystemExit, OSError, ValueError) as exc:
+            print(f"/mind: {exc}")
     elif command == "/platform":
         words, try_run = parts[1:], 0
         if "--try" in words:
